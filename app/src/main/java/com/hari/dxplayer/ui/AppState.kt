@@ -145,14 +145,14 @@ class AppState {
         if (!force && squig == null) squig = withContext(Dispatchers.IO) { Squig.loadCached(ctx) }
         val old = squig?.let { System.currentTimeMillis() - it.built > 14L * 24 * 3600 * 1000 } ?: true
         if (!force && !old) {
-            squigStatus = "${squig!!.iems.size} IEMs and ${squig!!.targets.size} targets from squig.link"
+            squigStatus = "${squig!!.iems.size} IEMs from squig.link"
             return
         }
         squigBusy = true
         squigStatus = "Reading squig.link…"
         try {
             squig = Squig.build(ctx) { done, total -> squigStatus = "Reading squig.link… $done of $total sites" }
-            squigStatus = "${squig!!.iems.size} IEMs and ${squig!!.targets.size} targets from squig.link"
+            squigStatus = "${squig!!.iems.size} IEMs from squig.link"
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
