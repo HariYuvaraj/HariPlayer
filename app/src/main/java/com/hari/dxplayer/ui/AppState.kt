@@ -201,6 +201,7 @@ class AppState {
         SoundSettings.preset = presets.firstOrNull { it.name == name } ?: p
         SoundSettings.eqOn = true
         SoundSettings.direct = false
+        SoundSettings.surround = false
         SoundSettings.changed()
         SoundSettings.save(ctx)
         soundTick++

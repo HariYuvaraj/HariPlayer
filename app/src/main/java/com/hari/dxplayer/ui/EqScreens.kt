@@ -112,7 +112,7 @@ fun EqScreen(state: AppState) {
             itemsIndexed(state.presets) { _, p ->
                 val sel = SoundSettings.preset?.name == p.name
                 Pill(p.name, sel, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    apply { SoundSettings.preset = if (sel) null else p; SoundSettings.eqOn = true }
+                    apply { SoundSettings.preset = if (sel) null else p; SoundSettings.eqOn = true; SoundSettings.surround = false }
                 }
             }
             item {

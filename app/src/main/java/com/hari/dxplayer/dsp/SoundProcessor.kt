@@ -28,6 +28,9 @@ class SoundProcessor : BaseAudioProcessor() {
     private var tubeK = 0.0
     private var tubeBias = 0.0
     private var tubeNorm = 1.0
+    private var convolver: TrueStereoConvolver? = null
+    private var convolverSource: ImpulseResponse? = null
+    private var convolverRate = 0
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
@@ -90,6 +93,16 @@ class SoundProcessor : BaseAudioProcessor() {
         builtVersion = s.version
     }
 
+    /** Builds the convolver for this track's sample rate, or drops it when surround is off. */
+    private fun updateConvolver() {
+        val ir = SoundSettings.impulse.takeIf { SoundSettings.surround && channels >= 2 }
+        val rate = fs.toInt()
+        if (ir === convolverSource && rate == convolverRate) return
+        convolver = ir?.let { TrueStereoConvolver(it.at(rate)) }
+        convolverSource = ir
+        convolverRate = rate
+    }
+
     private fun saturate(x: Double): Double =
         (tanh(tubeK * x + tubeBias) - tanh(tubeBias)) * tubeNorm
 
@@ -109,7 +122,11 @@ class SoundProcessor : BaseAudioProcessor() {
             out.flip()
             return
         }
-        if (builtVersion != s.version) rebuild()
+        if (builtVersion != s.version) {
+            rebuild()
+            updateConvolver()
+        }
+        val conv = convolver
 
         val frameBytes = 2 * channels
         val frames = remaining / frameBytes
@@ -120,6 +137,15 @@ class SoundProcessor : BaseAudioProcessor() {
             var l = input.getShort() / 32768.0
             var r = if (stereo) input.getShort() / 32768.0 else l
             for (c in 2 until channels) input.getShort()
+
+            if (conv != null) {
+                // The response already carries its own tone and headroom.
+                conv.process(l, r)
+                out.putShort((limit(conv.left) * 32767.0).toInt().toShort())
+                out.putShort((limit(conv.right) * 32767.0).toInt().toShort())
+                for (c in 2 until channels) out.putShort(0)
+                continue
+            }
 
             l *= preGain
             r *= preGain
@@ -149,5 +175,6 @@ class SoundProcessor : BaseAudioProcessor() {
 
     override fun onFlush() {
         chain.forEach { it.reset() }
+        convolver?.reset()
     }
 }

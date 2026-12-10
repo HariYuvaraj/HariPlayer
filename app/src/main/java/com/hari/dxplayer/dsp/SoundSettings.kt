@@ -1,6 +1,7 @@
 package com.hari.dxplayer.dsp
 
 import android.content.Context
+import java.io.File
 
 /**
  * Shared sound settings. The UI changes these; the audio processor picks up a
@@ -24,6 +25,19 @@ object SoundSettings {
     /** 0 off, 1 warm triode, 2 classic pentode, 3 modern tube */
     @Volatile var tube = 0
 
+    /** Surround from an imported impulse response. Replaces EQ and sound modes while on. */
+    @Volatile var surround = false
+    @Volatile var impulse: ImpulseResponse? = null
+
+    fun surroundFile(ctx: Context) = File(ctx.filesDir, "surround.wav")
+
+    /** Checks the file is usable before keeping a copy of it. Throws with a readable reason. */
+    fun importSurround(ctx: Context, bytes: ByteArray) {
+        val ir = ImpulseResponse.parseWav(bytes)
+        surroundFile(ctx).writeBytes(bytes)
+        impulse = ir
+    }
+
     fun changed() {
         version++
     }
@@ -40,6 +54,7 @@ object SoundSettings {
             .putInt("turntable", turntable)
             .putInt("width", width)
             .putInt("tube", tube)
+            .putBoolean("surround", surround)
             .apply()
     }
 
@@ -54,6 +69,8 @@ object SoundSettings {
         tube = p.getInt("tube", 0)
         val name = p.getString("preset", null)
         preset = PresetStore.all(ctx).firstOrNull { it.name == name }
+        impulse = runCatching { ImpulseResponse.parseWav(surroundFile(ctx).readBytes()) }.getOrNull()
+        surround = p.getBoolean("surround", false) && impulse != null
         changed()
     }
 }

@@ -258,7 +258,8 @@ internal fun MiniPlayer(state: AppState) {
 // ---------------------------------------------------------------- Home
 @Composable
 private fun HomeScreen(state: AppState) {
-    val presetName = SoundSettings.preset?.name.takeIf { SoundSettings.eqOn && !SoundSettings.direct }
+    val presetName = if (SoundSettings.surround && !SoundSettings.direct) "Surround"
+        else SoundSettings.preset?.name.takeIf { SoundSettings.eqOn && !SoundSettings.direct }
     val composers = remember(state.tracks) { state.composerGroups() }
     Column(Modifier.fillMaxSize()) {
         Header("Library", null) {
@@ -432,7 +433,7 @@ private fun NowScreen(state: AppState) {
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                val eqLabel = if (SoundSettings.direct) "Direct" else SoundSettings.preset?.name?.takeIf { SoundSettings.eqOn } ?: "Off"
+                val eqLabel = if (SoundSettings.direct) "Direct" else if (SoundSettings.surround) "Surround" else SoundSettings.preset?.name?.takeIf { SoundSettings.eqOn } ?: "Off"
                 InfoCard("EQ", eqLabel, Modifier.weight(1f)) { state.go(Screen.Eq) }
                 InfoCard("Sound modes", modesSummary(), Modifier.weight(1f)) { state.go(Screen.Modes) }
             }
@@ -445,6 +446,7 @@ private fun NowScreen(state: AppState) {
 private fun modesSummary(): String {
     val s = SoundSettings
     if (s.direct) return "Direct"
+    if (s.surround) return "Surround"
     val parts = mutableListOf<String>()
     if (s.tube > 0) parts += TubeStyles.get(s.tube).short
     if (s.rumble > 0) parts += "Rumble"
@@ -475,6 +477,18 @@ private fun ModesScreen(state: AppState) {
     fun apply(block: () -> Unit) {
         block(); SoundSettings.changed(); SoundSettings.save(ctx); state.soundTick = state.soundTick + 1
     }
+    var surroundError by remember { mutableStateOf("") }
+    val surroundPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Couldn't open the file")
+                apply { SoundSettings.importSurround(ctx, bytes); SoundSettings.surround = true; SoundSettings.direct = false }
+                surroundError = ""
+            } catch (e: Exception) {
+                surroundError = "Couldn't use that file: ${e.message}"
+            }
+        }
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         Header("Sound modes", { state.back() })
         ModeCard {
@@ -486,13 +500,30 @@ private fun ModesScreen(state: AppState) {
                 Switch(SoundSettings.direct, { v -> apply { SoundSettings.direct = v } }, colors = SwitchDefaults.colors(checkedTrackColor = Accent))
             }
         }
+        ModeCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Surround", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Your ClearAudio+ file. Replaces EQ and the modes below while on", color = Muted, fontSize = 12.sp)
+                }
+                Switch(
+                    SoundSettings.surround, { v -> apply { SoundSettings.surround = v; if (v) SoundSettings.direct = false } },
+                    enabled = SoundSettings.impulse != null,
+                    colors = SwitchDefaults.colors(checkedTrackColor = Accent)
+                )
+            }
+            Pill(if (SoundSettings.impulse == null) "Choose surround file" else "Replace file", false, Modifier.fillMaxWidth()) {
+                surroundPicker.launch(arrayOf("audio/*"))
+            }
+            if (surroundError.isNotEmpty()) Text(surroundError, color = Muted, fontSize = 12.sp)
+        }
         SectionTitle("Quick presets")
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Hari Bass", false, Modifier.weight(1f)) {
-                apply { SoundSettings.direct = false; SoundSettings.tube = 1; SoundSettings.rumble = 7; SoundSettings.resonance = 4; SoundSettings.turntable = 2; SoundSettings.width = 7 }
+                apply { SoundSettings.direct = false; SoundSettings.surround = false; SoundSettings.tube = 1; SoundSettings.rumble = 7; SoundSettings.resonance = 4; SoundSettings.turntable = 2; SoundSettings.width = 7 }
             }
             Pill("Vinyl Night", false, Modifier.weight(1f)) {
-                apply { SoundSettings.direct = false; SoundSettings.tube = 1; SoundSettings.rumble = 2; SoundSettings.resonance = 6; SoundSettings.turntable = 6; SoundSettings.width = 5 }
+                apply { SoundSettings.direct = false; SoundSettings.surround = false; SoundSettings.tube = 1; SoundSettings.rumble = 2; SoundSettings.resonance = 6; SoundSettings.turntable = 6; SoundSettings.width = 5 }
             }
             Pill("All off", false, Modifier.weight(1f)) {
                 apply { SoundSettings.tube = 0; SoundSettings.rumble = 0; SoundSettings.resonance = 0; SoundSettings.turntable = 0; SoundSettings.width = 5 }
