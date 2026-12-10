@@ -56,8 +56,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.ln
 
-private val TargetColor = Color(0xFF8AB4FF)
-private val ResultColor = Color(0xFF4FD1C5)
+private val TargetColor = Color(0xFF007AFF)
+private val ResultColor = Color(0xFFFA2D48)
 
 // ---------------------------------------------------------------- EQ screen
 @Composable
@@ -84,7 +84,7 @@ fun EqScreen(state: AppState) {
         Header("EQ", null) {
             Switch(
                 checked = SoundSettings.eqOn, onCheckedChange = { v -> apply { SoundSettings.eqOn = v; if (v) { SoundSettings.direct = false; SoundSettings.surround = false } } },
-                colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = Bg)
+                colors = SwitchDefaults.colors(checkedTrackColor = SwitchOn, checkedThumbColor = Bg)
             )
         }
         LazyColumn(Modifier.weight(1f)) {

@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.ui.graphics.lerp
 import android.util.LruCache
 import android.media.MediaMetadataRetriever
 import android.graphics.BitmapFactory
@@ -60,7 +59,6 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -77,7 +75,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -102,15 +99,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // ---------------------------------------------------------------- colours
-/** The library looks like the iPod touch Music app (white); playing, EQ and Sound stay dark. */
-private var light by mutableStateOf(true)
-internal val Bg: Color get() = if (light) Color(0xFFFFFFFF) else Color(0xFF0B0B0E)
-internal val Card: Color get() = if (light) Color(0xFFF2F2F5) else Color(0xFF17181D)
-internal val Raised: Color get() = if (light) Color(0xFFF7F7F9) else Color(0xFF22242B)
-internal val Line: Color get() = if (light) Color(0xFFE2E2E7) else Color(0xFF2E3038)
-internal val Ink: Color get() = if (light) Color(0xFF000000) else Color(0xFFF2F2F4)
-internal val Muted: Color get() = if (light) Color(0xFF8A8A8E) else Color(0xFFA9ACB6)
-internal val Accent: Color get() = if (light) Color(0xFFFA2D48) else Color(0xFFF5B54A)
+/** The iPod touch Music app's colours. */
+internal val Bg = Color(0xFFFFFFFF)
+internal val Card = Color(0xFFF2F2F5)
+internal val Raised = Color(0xFFF7F7F9)
+internal val Line = Color(0xFFE2E2E7)
+internal val Ink = Color(0xFF000000)
+internal val Muted = Color(0xFF8A8A8E)
+internal val Accent = Color(0xFFFA2D48)
+/** The green of an iPod switch that is on. */
+internal val SwitchOn = Color(0xFF34C759)
+
 /** Cover colours for mixes and songs without artwork. */
 private val covers = listOf(
     0xFFB8741A to 0xFF4A2A06, 0xFF147D75 to 0xFF06302D, 0xFF2F5FB3 to 0xFF0F2148, 0xFF6C4BB0 to 0xFF24183F,
@@ -145,15 +144,7 @@ fun HariApp(state: AppState) {
     }
     BackHandler(enabled = state.canGoBack) { state.back() }
 
-    val inLibrary = state.screen.let {
-        it == Screen.Home || it == Screen.Composers || it == Screen.Albums || it == Screen.Playlists ||
-            it == Screen.Search || it is Screen.Tracks
-    }
-    if (light != inLibrary) light = inLibrary
-
-    val scheme = if (inLibrary) lightColorScheme(primary = Accent, background = Bg, surface = Card)
-    else darkColorScheme(primary = Accent, background = Bg, surface = Card)
-    MaterialTheme(colorScheme = scheme) {
+    MaterialTheme(colorScheme = lightColorScheme(primary = Accent, background = Bg, surface = Card, surfaceVariant = Card)) {
         Box(Modifier.fillMaxSize().background(Bg)) {
             when {
                 state.permissionDenied -> Message("Hari Player needs permission to read your music. Allow it in Settings › Apps › Hari Player › Permissions.")
@@ -233,8 +224,8 @@ internal fun Header(title: String, onBack: (() -> Unit)?, right: @Composable () 
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onBack != null) {
-            IconButton(Icon.Back, "Back", 44.dp, if (light) Color.Transparent else Card, if (light) Accent else Ink, onClick = onBack)
-            Spacer(Modifier.width(if (light) 4.dp else 12.dp))
+            IconButton(Icon.Back, "Back", 44.dp, Color.Transparent, Accent, onClick = onBack)
+            Spacer(Modifier.width(4.dp))
         }
         Text(
             title, color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold,
@@ -326,18 +317,6 @@ internal fun AlbumArt(track: Track?, modifier: Modifier, corner: Dp, px: Int = 1
     ) {
         if (bmp != null) Image(bmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else IconGlyph(Icon.Note, Color.White.copy(alpha = 0.85f), maxWidth * 0.45f, null)
-    }
-}
-
-/** The artwork's average colour, used to tint the Now playing screen. */
-private fun tintOf(art: ImageBitmap?): Color {
-    if (art == null) return Color(0xFF3A2A10)
-    return try {
-        val soft = art.asAndroidBitmap().copy(android.graphics.Bitmap.Config.ARGB_8888, false)
-        val one = android.graphics.Bitmap.createScaledBitmap(soft, 1, 1, true)
-        lerp(Color(one.getPixel(0, 0)), Color.Black, 0.35f)
-    } catch (e: Exception) {
-        Color(0xFF3A2A10)
     }
 }
 
@@ -652,42 +631,46 @@ private fun NowScreen(state: AppState) {
             delay(500)
         }
     }
-    val tint = tintOf(rememberArt(state.nowTrack, 800))
+    val playing = state.isPlaying
     Column(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(tint, Bg)))
-            .verticalScroll(rememberScrollState()).padding(horizontal = 28.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            (state.nowTrack?.album ?: "Now playing").uppercase(), color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 14.dp, bottom = 12.dp)
+            (state.nowTrack?.album ?: "Now playing"), color = Muted, fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 14.dp, bottom = 10.dp)
         )
-        AlbumArt(state.nowTrack, Modifier.size(300.dp).shadow(24.dp, RoundedCornerShape(18.dp)), 18.dp, 800)
-        Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
-            Text(state.nowTitle.ifBlank { "Nothing playing" }, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(state.nowArtist.ifBlank { state.nowTrack?.album ?: "Pick a song in the library" }, color = Color.White.copy(alpha = 0.65f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // Like the iPod, the cover stands forward while playing and steps back when paused.
+        Box(Modifier.size(272.dp), contentAlignment = Alignment.Center) {
+            AlbumArt(state.nowTrack, Modifier.size(if (playing) 272.dp else 228.dp).shadow(if (playing) 18.dp else 6.dp, RoundedCornerShape(12.dp)), 12.dp, 800)
+        }
+        Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+            Text(state.nowTitle.ifBlank { "Not playing" }, color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(state.nowArtist.ifBlank { state.nowTrack?.album ?: "Pick a song in the library" }, color = Accent, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Slider(
             value = dragging ?: if (dur > 0) pos.toFloat() / dur else 0f,
             onValueChange = { dragging = it },
             onValueChangeFinished = { dragging?.let { f -> c?.seekTo((f * dur).toLong()) }; dragging = null },
-            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.2f))
+            colors = SliderDefaults.colors(thumbColor = Muted, activeTrackColor = Muted, inactiveTrackColor = Line)
         )
         Row(Modifier.fillMaxWidth()) {
-            Text(fmt(pos), color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, modifier = Modifier.weight(1f))
-            Text(fmt(dur), color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
+            Text(fmt(pos), color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text(if (dur > 0) "-" + fmt((dur - pos).coerceAtLeast(0)) else "0:00", color = Muted, fontSize = 12.sp)
         }
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(Icon.Shuffle, if (state.shuffle) "Shuffle on" else "Shuffle off", 48.dp, Color.Transparent, if (state.shuffle) Accent else Muted) {
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            IconButton(Icon.Previous, "Previous", 68.dp, Color.Transparent, Ink) { c?.seekToPrevious() }
+            IconButton(if (playing) Icon.Pause else Icon.Play, if (playing) "Pause" else "Play", 82.dp, Color.Transparent, Ink) { state.togglePlay() }
+            IconButton(Icon.Next, "Next", 68.dp, Color.Transparent, Ink) { c?.seekToNext() }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            IconButton(Icon.Shuffle, if (state.shuffle) "Shuffle on" else "Shuffle off", 48.dp, if (state.shuffle) Card else Color.Transparent, Accent.copy(alpha = if (state.shuffle) 1f else 0.45f)) {
                 c?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
             }
-            IconButton(Icon.Previous, "Previous", 60.dp, Color.Transparent, Ink) { c?.seekToPrevious() }
-            IconButton(if (state.isPlaying) Icon.Pause else Icon.Play, if (state.isPlaying) "Pause" else "Play", 76.dp, Color.White, Color.Black) { state.togglePlay() }
-            IconButton(Icon.Next, "Next", 60.dp, Color.Transparent, Ink) { c?.seekToNext() }
             val rep = state.repeatMode != Player.REPEAT_MODE_OFF
             val one = state.repeatMode == Player.REPEAT_MODE_ONE
-            IconButton(if (one) Icon.RepeatOne else Icon.Repeat, if (one) "Repeat one" else if (rep) "Repeat all" else "Repeat off", 48.dp, Color.Transparent, if (rep) Accent else Muted) {
+            IconButton(if (one) Icon.RepeatOne else Icon.Repeat, if (one) "Repeat one" else if (rep) "Repeat all" else "Repeat off", 48.dp, if (rep) Card else Color.Transparent, Accent.copy(alpha = if (rep) 1f else 0.45f)) {
                 c?.let {
                     it.repeatMode = when (it.repeatMode) {
                         Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
@@ -697,7 +680,7 @@ private fun NowScreen(state: AppState) {
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val eqLabel = if (SoundSettings.direct) "Direct" else if (SoundSettings.surround) "Surround" else SoundSettings.preset?.name?.takeIf { SoundSettings.eqOn } ?: "Off"
             InfoCard("EQ", eqLabel, Modifier.weight(1f)) { state.tab(Screen.Eq) }
             InfoCard("Sound", modesSummary(), Modifier.weight(1f)) { state.tab(Screen.Modes) }
@@ -714,6 +697,10 @@ private fun modesSummary(): String {
     if (s.rumble > 0) parts += "Rumble"
     if (s.resonance > 0 || s.turntable > 0) parts += "Vinyl"
     if (s.width != 5) parts += "Stage"
+    if (s.restore > 0) parts += "Restore"
+    if (s.hiss > 0) parts += "Hiss"
+    if (s.dsd) parts += "DSD style"
+    if (s.mixing) parts += "Mix"
     return parts.joinToString(" · ").ifBlank { "Off" }
 }
 
@@ -741,6 +728,8 @@ private fun ModesScreen(state: AppState) {
     }
     // Choosing an effect must be heard, so it leaves Direct and Surround.
     fun effect(block: () -> Unit) = apply { SoundSettings.direct = false; SoundSettings.surround = false; block() }
+    // These also work on top of Surround, so only Direct has to go.
+    fun live(block: () -> Unit) = apply { SoundSettings.direct = false; block() }
     var surroundError by remember { mutableStateOf("") }
     val surroundPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -761,25 +750,50 @@ private fun ModesScreen(state: AppState) {
                     Text("Direct", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Text("Bypasses EQ and every mode below", color = Muted, fontSize = 12.sp)
                 }
-                Switch(SoundSettings.direct, { v -> apply { SoundSettings.direct = v } }, colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = Bg))
+                Switch(SoundSettings.direct, { v -> apply { SoundSettings.direct = v } }, colors = SwitchDefaults.colors(checkedTrackColor = SwitchOn, checkedThumbColor = Bg))
             }
         }
         ModeCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Surround", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Your ClearAudio+ file. Replaces EQ and the modes below while on", color = Muted, fontSize = 12.sp)
+                    Text("Your ClearAudio+ file. Replaces EQ and tube modes; clean-up and mix still work", color = Muted, fontSize = 12.sp)
                 }
                 Switch(
                     SoundSettings.surround, { v -> apply { SoundSettings.surround = v; if (v) SoundSettings.direct = false } },
                     enabled = SoundSettings.impulse != null,
-                    colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = Bg)
+                    colors = SwitchDefaults.colors(checkedTrackColor = SwitchOn, checkedThumbColor = Bg)
                 )
             }
             Pill(if (SoundSettings.impulse == null) "Choose surround file" else "Replace file", false, Modifier.fillMaxWidth()) {
                 surroundPicker.launch(arrayOf("audio/*"))
             }
             if (surroundError.isNotEmpty()) Text(surroundError, color = Muted, fontSize = 12.sp)
+        }
+        SectionTitle("Clean up and restore · live")
+        ModeCard {
+            LevelRow("Restore (DSEE-style)", "Rebuilds the highs lost in MP3 and streaming files, and sharpens attacks", SoundSettings.restore) { v -> live { SoundSettings.restore = v } }
+            Spacer(Modifier.height(14.dp))
+            LevelRow("Hiss removal", "Turns down steady background hiss, mainly in quiet passages", SoundSettings.hiss) { v -> live { SoundSettings.hiss = v } }
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("DSD-style remaster", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Softer, analogue-like treble and smoother rounding. Not a true DSD conversion", color = Muted, fontSize = 12.sp)
+                }
+                Switch(SoundSettings.dsd, { v -> live { SoundSettings.dsd = v } }, colors = SwitchDefaults.colors(checkedTrackColor = SwitchOn, checkedThumbColor = Bg))
+            }
+        }
+        SectionTitle("Instrument mix · live")
+        ModeSlider("Vocals", "Centred voice · 0 mutes, 5 as recorded", SoundSettings.vocals) { v -> live { SoundSettings.vocals = v } }
+        ModeSlider("Drums", "Hits and percussion", SoundSettings.drums) { v -> live { SoundSettings.drums = v } }
+        ModeSlider("Bass", "Everything low and steady", SoundSettings.bass) { v -> live { SoundSettings.bass = v } }
+        ModeSlider("Other instruments", "Whatever is left", SoundSettings.instruments) { v -> live { SoundSettings.instruments = v } }
+        ModeCard {
+            Text("The mix is worked out from the sound itself, so instruments overlap a little. It is not a trained model.", color = Muted, fontSize = 12.sp)
+            Pill("Reset mix", false, Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                apply { SoundSettings.vocals = 5; SoundSettings.drums = 5; SoundSettings.bass = 5; SoundSettings.instruments = 5 }
+            }
         }
         SectionTitle("Quick presets")
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -790,7 +804,11 @@ private fun ModesScreen(state: AppState) {
                 apply { SoundSettings.direct = false; SoundSettings.surround = false; SoundSettings.tube = 1; SoundSettings.rumble = 2; SoundSettings.resonance = 6; SoundSettings.turntable = 6; SoundSettings.width = 5 }
             }
             Pill("All off", false, Modifier.weight(1f)) {
-                apply { SoundSettings.tube = 0; SoundSettings.rumble = 0; SoundSettings.resonance = 0; SoundSettings.turntable = 0; SoundSettings.width = 5 }
+                apply {
+                    SoundSettings.tube = 0; SoundSettings.rumble = 0; SoundSettings.resonance = 0; SoundSettings.turntable = 0; SoundSettings.width = 5
+                    SoundSettings.restore = 0; SoundSettings.hiss = 0; SoundSettings.dsd = false
+                    SoundSettings.vocals = 5; SoundSettings.drums = 5; SoundSettings.bass = 5; SoundSettings.instruments = 5
+                }
             }
         }
         ModeCard {
@@ -822,14 +840,6 @@ private fun ModesScreen(state: AppState) {
                 try { ctx.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS)) } catch (_: Exception) {}
             }
         }
-        ModeCard {
-            Text("Coming from Stem Studio (PC)", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                "DSD remastering, AI restore (DSEE-style), AI hiss removal and instrument mixing are too heavy to run " +
-                    "live on the DX270. They will be prepared on your PC and played here as files.",
-                color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)
-            )
-        }
     }
 }
 
@@ -838,6 +848,18 @@ internal fun ModeCard(content: @Composable () -> Unit) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(Card).padding(14.dp)
     ) { content() }
+}
+
+/** Off, or one of three strengths, like the iPod's segmented control. */
+@Composable
+private fun LevelRow(title: String, hint: String, value: Int, onSet: (Int) -> Unit) {
+    Text(title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    Text(hint, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("Off", "Low", "Medium", "High").forEachIndexed { i, label ->
+            Pill(label, value == i, Modifier.weight(1f)) { onSet(i) }
+        }
+    }
 }
 
 @Composable
@@ -937,7 +959,7 @@ private fun SupportScreen(state: AppState) {
                         val ok = withContext(Dispatchers.IO) { Updater.hasRoot() }
                         if (!ok) { autoRoot = false; Updater.setAutoRootInstall(ctx, false); state.updateStatus = "Root not granted – updates will ask you to confirm." }
                     }
-                }, colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = Bg))
+                }, colors = SwitchDefaults.colors(checkedTrackColor = SwitchOn, checkedThumbColor = Bg))
             }
         }
 
@@ -983,7 +1005,7 @@ private fun SupportScreen(state: AppState) {
                     CrashReporter.setSafeMode(ctx, v)
                     SoundSettings.direct = v; SoundSettings.changed(); SoundSettings.save(ctx)
                     state.refreshSupport(ctx)
-                }, colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = Bg))
+                }, colors = SwitchDefaults.colors(checkedTrackColor = SwitchOn, checkedThumbColor = Bg))
             }
         }
 

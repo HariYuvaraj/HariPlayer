@@ -31,6 +31,13 @@ class SoundProcessor : BaseAudioProcessor() {
     private var convolver: TrueStereoConvolver? = null
     private var convolverSource: ImpulseResponse? = null
     private var convolverRate = 0
+    private var spectral: SpectralProcessor? = null
+    private var smoothing: Array<Biquad> = emptyArray()
+    private var dsd = false
+    private val shaped = DoubleArray(2)
+    private var seed = 0x2545F491
+    /** Frames still inside the spectral processor when the track ends. */
+    private var tail = 0
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
@@ -40,6 +47,7 @@ class SoundProcessor : BaseAudioProcessor() {
         fs = inputAudioFormat.sampleRate.toDouble()
         channels = inputAudioFormat.channelCount
         builtVersion = -1
+        spectral = null
         return inputAudioFormat
     }
 
@@ -91,6 +99,25 @@ class SoundProcessor : BaseAudioProcessor() {
         chain.forEach { it.reset() }
         chain = list.toTypedArray()
         builtVersion = s.version
+        dsd = s.dsd
+        smoothing.forEach { it.reset() }
+        smoothing = if (dsd) arrayOf(Biquad("HSC", fs, 11000.0, -1.5, 0.7)) else emptyArray()
+        updateSpectral()
+    }
+
+    private fun updateSpectral() {
+        val s = SoundSettings
+        if (s.hiss == 0 && s.restore == 0 && !s.mixing) {
+            spectral = null
+            return
+        }
+        val sp = spectral ?: SpectralProcessor(fs.toInt()).also { spectral = it }
+        sp.hiss = s.hiss
+        sp.restore = s.restore
+        sp.vocals = s.mixGain(s.vocals)
+        sp.drums = s.mixGain(s.drums)
+        sp.bass = s.mixGain(s.bass)
+        sp.other = s.mixGain(s.instruments)
     }
 
     /** Builds the convolver for this track's sample rate, or drops it when surround is off. */
@@ -120,61 +147,116 @@ class SoundProcessor : BaseAudioProcessor() {
         if (s.direct) {
             out.put(input)
             out.flip()
+            tail = 0
             return
         }
         if (builtVersion != s.version) {
             rebuild()
             updateConvolver()
         }
-        val conv = convolver
-
         val frameBytes = 2 * channels
         val frames = remaining / frameBytes
         val stereo = channels >= 2
-        val doWidth = stereo && abs(widthFactor - 1.0) > 0.01
-        val doTube = tubeK > 0
+        val sp = spectral
         for (i in 0 until frames) {
             var l = input.getShort() / 32768.0
             var r = if (stereo) input.getShort() / 32768.0 else l
             for (c in 2 until channels) input.getShort()
-
-            if (conv != null) {
-                // The response already carries its own tone and headroom.
-                conv.process(l, r)
-                out.putShort((limit(conv.left) * 32767.0).toInt().toShort())
-                out.putShort((limit(conv.right) * 32767.0).toInt().toShort())
-                for (c in 2 until channels) out.putShort(0)
-                continue
+            if (sp != null) {
+                sp.process(l, r)
+                l = sp.left
+                r = sp.right
             }
+            write(out, l, r)
+        }
+        tail = sp?.latency ?: 0
+        input.position(input.limit())
+        out.flip()
+    }
 
+    /** Surround or EQ and modes, then the final smoothing, for one frame. */
+    private fun write(out: ByteBuffer, inL: Double, inR: Double) {
+        var l = inL
+        var r = inR
+        val stereo = channels >= 2
+        val conv = convolver
+        if (conv != null) {
+            // The response already carries its own tone and headroom.
+            conv.process(l, r)
+            l = conv.left
+            r = conv.right
+        } else {
             l *= preGain
             r *= preGain
             for (bq in chain) {
                 l = bq.process(l, 0)
                 r = bq.process(r, 1)
             }
-            if (doWidth) {
+            if (stereo && abs(widthFactor - 1.0) > 0.01) {
                 val mid = (l + r) * 0.5
                 val side = (l - r) * 0.5 * widthFactor
                 l = mid + side
                 r = mid - side
             }
-            if (doTube) {
+            if (tubeK > 0) {
                 l = saturate(l)
                 r = saturate(r)
             }
-            l = limit(l)
-            r = limit(r)
-            out.putShort((l * 32767.0).toInt().toShort())
-            if (stereo) out.putShort((r * 32767.0).toInt().toShort())
-            for (c in 2 until channels) out.putShort(0)
         }
-        input.position(input.limit())
-        out.flip()
+        if (dsd) {
+            for (bq in smoothing) {
+                l = bq.process(l, 0)
+                r = bq.process(r, 1)
+            }
+            // A trace of even-order warmth.
+            l += 0.02 * (l * l - 0.1 * abs(l))
+            r += 0.02 * (r * r - 0.1 * abs(r))
+        }
+        out.putShort(quantise(limit(l), 0))
+        if (stereo) out.putShort(quantise(limit(r), 1))
+        for (c in 2 until channels) out.putShort(0)
     }
+
+    /** To 16 bits. In DSD style the rounding noise is dithered and pushed up and out of the way. */
+    private fun quantise(x: Double, channel: Int): Short {
+        var v = x * 32767.0
+        if (!dsd) return v.toInt().toShort()
+        v -= shaped[channel]
+        val q = Math.round(v + random() - random()).coerceIn(-32768L, 32767L)
+        shaped[channel] = (q - v).coerceIn(-2.0, 2.0)
+        return q.toInt().toShort()
+    }
+
+    private fun random(): Double {
+        seed = seed xor (seed shl 13)
+        seed = seed xor (seed ushr 17)
+        seed = seed xor (seed shl 5)
+        return (seed ushr 8) / 16777216.0
+    }
+
+    /** Plays out the last fraction of a second held by the spectral processor. */
+    override fun getOutput(): ByteBuffer {
+        val sp = spectral
+        if (tail > 0 && sp != null && super.isEnded()) {
+            val out = replaceOutputBuffer(tail * 2 * channels)
+            repeat(tail) {
+                sp.process(0.0, 0.0)
+                write(out, sp.left, sp.right)
+            }
+            out.flip()
+            tail = 0
+        }
+        return super.getOutput()
+    }
+
+    override fun isEnded(): Boolean = super.isEnded() && (tail == 0 || spectral == null)
 
     override fun onFlush() {
         chain.forEach { it.reset() }
+        smoothing.forEach { it.reset() }
         convolver?.reset()
+        spectral?.reset()
+        shaped.fill(0.0)
+        tail = 0
     }
 }
