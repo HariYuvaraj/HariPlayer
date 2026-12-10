@@ -87,7 +87,7 @@ object CrashReporter {
         val s = SoundSettings
         sb.appendLine(
             "Sound: direct=${s.direct} eqOn=${s.eqOn} preset=${s.preset?.name} rumble=${s.rumble} " +
-                "resonance=${s.resonance} turntable=${s.turntable} width=${s.width} tube=${s.tube}"
+                "resonance=${s.resonance} turntable=${s.turntable} width=${s.width} tube=${s.tube} surround=${s.surround}"
         )
         if (error != null) {
             sb.appendLine("\n--- Stack trace ---")

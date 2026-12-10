@@ -250,7 +250,7 @@ internal fun MiniPlayer(state: AppState) {
             Text(state.nowArtist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         RoundButton(if (state.isPlaying) "❚❚" else "▶", 44.dp, Accent, Bg) {
-            state.controller?.let { if (it.isPlaying) it.pause() else it.play() }
+            state.togglePlay()
         }
     }
 }
@@ -419,7 +419,7 @@ private fun NowScreen(state: AppState) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 RoundButton("⤨", 44.dp, if (state.shuffle) Raised else Bg, if (state.shuffle) Accent else Muted) { c?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }
                 RoundButton("⏮", 56.dp, Bg, Ink) { c?.seekToPrevious() }
-                RoundButton(if (state.isPlaying) "❚❚" else "▶", 76.dp, Accent, Bg) { c?.let { if (it.isPlaying) it.pause() else it.play() } }
+                RoundButton(if (state.isPlaying) "❚❚" else "▶", 76.dp, Accent, Bg) { state.togglePlay() }
                 RoundButton("⏭", 56.dp, Bg, Ink) { c?.seekToNext() }
                 val rep = state.repeatMode != Player.REPEAT_MODE_OFF
                 RoundButton(if (state.repeatMode == Player.REPEAT_MODE_ONE) "↻1" else "↻", 44.dp, if (rep) Raised else Bg, if (rep) Accent else Muted) {
@@ -477,6 +477,8 @@ private fun ModesScreen(state: AppState) {
     fun apply(block: () -> Unit) {
         block(); SoundSettings.changed(); SoundSettings.save(ctx); state.soundTick = state.soundTick + 1
     }
+    // Choosing an effect must be heard, so it leaves Direct and Surround.
+    fun effect(block: () -> Unit) = apply { SoundSettings.direct = false; SoundSettings.surround = false; block() }
     var surroundError by remember { mutableStateOf("") }
     val surroundPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -537,16 +539,16 @@ private fun ModesScreen(state: AppState) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     row.forEachIndexed { i, n ->
                         val idx = r * 2 + i
-                        Pill(n, SoundSettings.tube == idx, Modifier.weight(1f)) { apply { SoundSettings.tube = idx } }
+                        Pill(n, SoundSettings.tube == idx, Modifier.weight(1f)) { effect { SoundSettings.tube = idx } }
                     }
                 }
             }
             Text(TubeStyles.get(SoundSettings.tube).hint, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
         }
-        ModeSlider("Sub-bass rumble", "Lifts 20–60 Hz only, up to +10 dB", SoundSettings.rumble) { v -> apply { SoundSettings.rumble = v } }
-        ModeSlider("Vinyl resonance", "Deeper, resonating bass notes", SoundSettings.resonance) { v -> apply { SoundSettings.resonance = v } }
-        ModeSlider("Turntable warmth", "Warm mids, softer sibilance", SoundSettings.turntable) { v -> apply { SoundSettings.turntable = v } }
-        ModeSlider("Soundstage", "5 = original · higher = wider stage", SoundSettings.width) { v -> apply { SoundSettings.width = v } }
+        ModeSlider("Sub-bass rumble", "Lifts 20–60 Hz only, up to +10 dB", SoundSettings.rumble) { v -> effect { SoundSettings.rumble = v } }
+        ModeSlider("Vinyl resonance", "Deeper, resonating bass notes", SoundSettings.resonance) { v -> effect { SoundSettings.resonance = v } }
+        ModeSlider("Turntable warmth", "Warm mids, softer sibilance", SoundSettings.turntable) { v -> effect { SoundSettings.turntable = v } }
+        ModeSlider("Soundstage", "5 = original · higher = wider stage", SoundSettings.width) { v -> effect { SoundSettings.width = v } }
         ModeCard {
             Text("Gain, output & hiss", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text(
@@ -710,7 +712,7 @@ private fun SupportScreen(state: AppState) {
                 }
                 Switch(state.safeMode, { v ->
                     CrashReporter.setSafeMode(ctx, v)
-                    if (v) { SoundSettings.direct = true; SoundSettings.changed(); SoundSettings.save(ctx) }
+                    SoundSettings.direct = v; SoundSettings.changed(); SoundSettings.save(ctx)
                     state.refreshSupport(ctx)
                 }, colors = SwitchDefaults.colors(checkedTrackColor = Accent))
             }

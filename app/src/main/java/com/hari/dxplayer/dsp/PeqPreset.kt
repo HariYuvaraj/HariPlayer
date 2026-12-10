@@ -56,12 +56,23 @@ object PresetStore {
             ?: emptyList()
     }
 
-    fun import(ctx: Context, uri: Uri, displayName: String?) {
+    /** Returns false, saving nothing, when the file holds no EQ filters. */
+    fun import(ctx: Context, uri: Uri, displayName: String?): Boolean {
         val base = (displayName ?: "Imported preset").substringBeforeLast('.')
             .replace(Regex("""[^\w\s.+\-()]"""), "_").ifBlank { "Imported preset" }
-        ctx.contentResolver.openInputStream(uri)?.use { input ->
-            File(dir(ctx), "$base.txt").outputStream().use { input.copyTo(it) }
-        }
+        val text = ctx.contentResolver.openInputStream(uri)?.use { input ->
+            val buffer = ByteArray(65536)
+            var size = 0
+            while (size < buffer.size) {
+                val n = input.read(buffer, size, buffer.size - size)
+                if (n < 0) break
+                size += n
+            }
+            String(buffer, 0, size)
+        } ?: return false
+        if (PeqPreset.parse(base, text).filters.isEmpty()) return false
+        File(dir(ctx), "$base.txt").writeText(text)
+        return true
     }
 
     private fun writeSample(d: File) {

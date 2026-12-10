@@ -67,9 +67,11 @@ fun EqScreen(state: AppState) {
         state.restoreAutoEq(ctx)
         state.loadSquig(ctx)
     }
+    var importError by remember { mutableStateOf("") }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            PresetStore.import(ctx, uri, displayName(ctx, uri))
+            val ok = runCatching { PresetStore.import(ctx, uri, displayName(ctx, uri)) }.getOrDefault(false)
+            importError = if (ok) "" else "That file has no EQ filters, so nothing was imported."
             state.presets = PresetStore.all(ctx)
         }
     }
@@ -80,7 +82,7 @@ fun EqScreen(state: AppState) {
     Column(Modifier.fillMaxSize()) {
         Header("EQ", { state.back() }) {
             Switch(
-                checked = SoundSettings.eqOn, onCheckedChange = { v -> apply { SoundSettings.eqOn = v } },
+                checked = SoundSettings.eqOn, onCheckedChange = { v -> apply { SoundSettings.eqOn = v; if (v) { SoundSettings.direct = false; SoundSettings.surround = false } } },
                 colors = SwitchDefaults.colors(checkedTrackColor = Accent)
             )
         }
@@ -112,13 +114,14 @@ fun EqScreen(state: AppState) {
             itemsIndexed(state.presets) { _, p ->
                 val sel = SoundSettings.preset?.name == p.name
                 Pill(p.name, sel, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    apply { SoundSettings.preset = if (sel) null else p; SoundSettings.eqOn = true; SoundSettings.surround = false }
+                    apply { SoundSettings.preset = if (sel) null else p; SoundSettings.eqOn = true; SoundSettings.surround = false; SoundSettings.direct = false }
                 }
             }
             item {
                 Pill("+ Import preset (.txt)", false, Modifier.fillMaxWidth().padding(16.dp)) {
                     importer.launch(arrayOf("text/plain", "*/*"))
                 }
+                if (importError.isNotEmpty()) Text(importError, color = Accent, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
                 Text(
                     "IEM measurements and targets come from the squig.link network of reviewers. " +
                         "Sites that have asked not to be aggregated, such as Crinacle's, aren't included.",

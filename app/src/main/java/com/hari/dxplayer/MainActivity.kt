@@ -46,7 +46,9 @@ class MainActivity : ComponentActivity() {
         val f = MediaController.Builder(this, token).buildAsync()
         future = f
         f.addListener({
-            val c = f.get()
+            // onStop may have cancelled this connection (screen locked while still connecting).
+            if (f !== future || f.isCancelled) return@addListener
+            val c = try { f.get() } catch (e: Exception) { return@addListener }
             c.addListener(listener)
             state.controller = c
             state.updateFrom(c)

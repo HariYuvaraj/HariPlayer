@@ -253,6 +253,18 @@ class AppState {
         go(Screen.Now)
     }
 
+    fun togglePlay() {
+        val c = controller ?: return
+        if (c.isPlaying) {
+            c.pause()
+            return
+        }
+        // After the last song (or an error) play() alone does nothing.
+        if (c.playbackState == Player.STATE_IDLE) c.prepare()
+        else if (c.playbackState == Player.STATE_ENDED) c.seekToDefaultPosition(0)
+        c.play()
+    }
+
     fun updateFrom(p: Player) {
         val id = p.currentMediaItem?.mediaId?.toLongOrNull()
         nowTrack = tracks.firstOrNull { it.id == id }
