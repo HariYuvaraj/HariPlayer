@@ -772,6 +772,8 @@ private fun ModesScreen(state: AppState) {
         }
         SectionTitle("Clean up and restore · live")
         ModeCard {
+            Text("Restore, hiss removal and the instrument mix pause on files above 96 kHz, where the DX270 can't keep up.", color = Muted, fontSize = 12.sp)
+            Spacer(Modifier.height(12.dp))
             LevelRow("Restore (DSEE-style)", "Rebuilds the highs lost in MP3 and streaming files, and sharpens attacks", SoundSettings.restore) { v -> live { SoundSettings.restore = v } }
             Spacer(Modifier.height(14.dp))
             LevelRow("Hiss removal", "Turns down steady background hiss, mainly in quiet passages", SoundSettings.hiss) { v -> live { SoundSettings.hiss = v } }

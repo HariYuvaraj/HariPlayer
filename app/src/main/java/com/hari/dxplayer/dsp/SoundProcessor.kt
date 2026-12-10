@@ -19,6 +19,10 @@ import kotlin.math.tanh
  */
 @OptIn(UnstableApi::class)
 class SoundProcessor : BaseAudioProcessor() {
+    private companion object {
+        const val MAX_LIVE_RATE = 96000
+    }
+
     private var fs = 44100.0
     private var channels = 2
     private var builtVersion = -1
@@ -107,7 +111,8 @@ class SoundProcessor : BaseAudioProcessor() {
 
     private fun updateSpectral() {
         val s = SoundSettings
-        if (s.hiss == 0 && s.restore == 0 && !s.mixing) {
+        // Above 96 kHz the DX270 cannot run this in real time and the audio drops out.
+        if (fs > MAX_LIVE_RATE || (s.hiss == 0 && s.restore == 0 && !s.mixing)) {
             spectral = null
             return
         }
