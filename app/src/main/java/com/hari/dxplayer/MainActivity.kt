@@ -15,6 +15,7 @@ import com.hari.dxplayer.dsp.SoundSettings
 import com.hari.dxplayer.support.CrashReporter
 import com.hari.dxplayer.ui.AppState
 import com.hari.dxplayer.ui.HariApp
+import kotlinx.coroutines.cancel
 
 class MainActivity : ComponentActivity() {
     private val state = AppState()
@@ -38,6 +39,11 @@ class MainActivity : ComponentActivity() {
         // If we are still running after 20 seconds, startup was fine.
         Handler(Looper.getMainLooper()).postDelayed({ CrashReporter.appStartedOk(this) }, 20_000)
         setContent { HariApp(state) }
+    }
+
+    override fun onDestroy() {
+        state.scope.cancel()
+        super.onDestroy()
     }
 
     override fun onStart() {

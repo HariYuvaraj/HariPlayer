@@ -1,6 +1,18 @@
 package com.hari.dxplayer.ui
 
 import android.Manifest
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.graphics.lerp
+import android.util.LruCache
+import android.media.MediaMetadataRetriever
+import android.graphics.BitmapFactory
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.aspectRatio
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -57,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -81,18 +94,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // ---------------------------------------------------------------- colours
-internal val Bg = Color(0xFF0E0F12)
-internal val Card = Color(0xFF181A1F)
-internal val Raised = Color(0xFF1F2229)
-internal val Line = Color(0xFF3A3D46)
+internal val Bg = Color(0xFF0B0B0E)
+internal val Card = Color(0xFF17181D)
+internal val Raised = Color(0xFF22242B)
+internal val Line = Color(0xFF2E3038)
 internal val Ink = Color(0xFFF2F2F4)
 internal val Muted = Color(0xFFA9ACB6)
 internal val Accent = Color(0xFFF5B54A)
-private val Art = Color(0xFF3B2A12)
-private val mixDots = listOf(
-    0xFFF5B54A, 0xFF4FD1C5, 0xFF8AB4FF, 0xFFC3A6FF, 0xFFFF8A65, 0xFF9CCC65,
-    0xFFF48FB1, 0xFFFFD54F, 0xFF80CBC4, 0xFFF5B54A, 0xFFF48FB1, 0xFF4FD1C5
-).map { Color(it) }
+/** Cover colours for mixes and songs without artwork. */
+private val covers = listOf(
+    0xFFB8741A to 0xFF4A2A06, 0xFF147D75 to 0xFF06302D, 0xFF2F5FB3 to 0xFF0F2148, 0xFF6C4BB0 to 0xFF24183F,
+    0xFFB4462A to 0xFF42160B, 0xFF4F7A2A to 0xFF1B2C0C, 0xFFA8396B to 0xFF3B1026, 0xFF8C6D1F to 0xFF30250A,
+).map { Color(it.first) to Color(it.second) }
+
+private fun cover(key: String) = covers[(key.hashCode() and 0x7fffffff) % covers.size]
 
 @Composable
 fun HariApp(state: AppState) {
@@ -125,16 +140,57 @@ fun HariApp(state: AppState) {
             when {
                 state.permissionDenied -> Message("Hari Player needs permission to read your music. Allow it in Settings › Apps › Hari Player › Permissions.")
                 state.loading -> Message("Reading your music library…")
-                else -> when (val s = state.screen) {
-                    Screen.Home -> HomeScreen(state)
-                    Screen.Composers -> ComposersScreen(state)
-                    is Screen.Tracks -> TracksScreen(state, s.title, s.list)
-                    Screen.Now -> NowScreen(state)
-                    Screen.Eq -> EqScreen(state)
-                    Screen.PickIem -> PickIemScreen(state)
-                    Screen.PickTarget -> PickTargetScreen(state)
-                    Screen.Modes -> ModesScreen(state)
-                    Screen.Support -> SupportScreen(state)
+                else -> Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f)) {
+                        when (val s = state.screen) {
+                            Screen.Home -> HomeScreen(state)
+                            Screen.Composers -> GroupScreen(state, "Composers", state.tracks) { state.composerGroups() }
+                            Screen.Albums -> GroupScreen(state, "Albums", state.tracks) { state.albumGroups() }
+                            Screen.Search -> SearchScreen(state)
+                            is Screen.Tracks -> TracksScreen(state, s.title, s.list)
+                            Screen.Now -> NowScreen(state)
+                            Screen.Eq -> EqScreen(state)
+                            Screen.PickIem -> PickIemScreen(state)
+                            Screen.PickTarget -> PickTargetScreen(state)
+                            Screen.Modes -> ModesScreen(state)
+                            Screen.Support -> SupportScreen(state)
+                        }
+                    }
+                    val full = state.screen == Screen.Now || state.screen == Screen.PickIem || state.screen == Screen.PickTarget
+                    if (!full) MiniPlayer(state)
+                    TabBar(state)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabBar(state: AppState) {
+    val here = state.screen
+    val tabs = listOf(
+        Triple(Screen.Home, Icon.Library, "Library"),
+        Triple(Screen.Now, Icon.Note, "Playing"),
+        Triple(Screen.Eq, Icon.Bars, "EQ"),
+        Triple(Screen.Modes, Icon.Wave, "Sound"),
+    )
+    val current = when (here) {
+        Screen.Now -> Screen.Now
+        Screen.Eq, Screen.PickIem, Screen.PickTarget -> Screen.Eq
+        Screen.Modes -> Screen.Modes
+        else -> Screen.Home
+    }
+    Column(Modifier.fillMaxWidth().background(Card)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+        Row(Modifier.fillMaxWidth()) {
+            tabs.forEach { (screen, icon, label) ->
+                val on = screen == current
+                Column(
+                    Modifier.weight(1f).clickable { state.tab(screen) }.padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    IconGlyph(icon, if (on) Accent else Muted, 22.dp, label)
+                    Text(label, color = if (on) Accent else Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -156,11 +212,11 @@ internal fun Header(title: String, onBack: (() -> Unit)?, right: @Composable () 
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onBack != null) {
-            RoundButton("‹", 44.dp, Card, Ink, onBack)
+            IconButton(Icon.Back, "Back", 44.dp, Card, Ink, onClick = onBack)
             Spacer(Modifier.width(12.dp))
         }
         Text(
-            title, color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+            title, color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         right()
@@ -202,32 +258,65 @@ internal fun SectionTitle(text: String) {
     )
 }
 
-@Composable
-internal fun AlbumArt(track: Track?, size: Dp, corner: Dp) {
-    val ctx = LocalContext.current
-    var bmp by remember(track?.id) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(track?.id) {
-        bmp = null
-        if (track != null) {
-            bmp = withContext(Dispatchers.IO) {
-                try {
-                    ctx.contentResolver.loadThumbnail(track.uri, android.util.Size(700, 700), null).asImageBitmap()
-                } catch (e: Exception) {
-                    null
-                }
+private val artCache = LruCache<String, ImageBitmap>(80)
+
+/** Embedded or system artwork, kept in memory so lists scroll smoothly. */
+private fun loadArt(ctx: Context, track: Track, px: Int): ImageBitmap? {
+    val key = "${track.id}@$px"
+    artCache.get(key)?.let { return it }
+    val bitmap = try {
+        ctx.contentResolver.loadThumbnail(track.uri, android.util.Size(px, px), null)
+    } catch (e: Exception) {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(ctx, track.uri)
+            r.embeddedPicture?.let { bytes ->
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                val options = BitmapFactory.Options().apply { inSampleSize = maxOf(1, bounds.outWidth / px) }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
             }
+        } catch (e: Exception) {
+            null
+        } finally {
+            runCatching { r.release() }
         }
     }
-    Box(
-        Modifier.size(size).clip(RoundedCornerShape(corner)).background(Art),
+    return bitmap?.asImageBitmap()?.also { artCache.put(key, it) }
+}
+
+@Composable
+private fun rememberArt(track: Track?, px: Int): ImageBitmap? {
+    val ctx = LocalContext.current
+    var bmp by remember(track?.id, px) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(track?.id, px) {
+        bmp = if (track == null) null else withContext(Dispatchers.IO) { loadArt(ctx, track, px) }
+    }
+    return bmp
+}
+
+@Composable
+internal fun AlbumArt(track: Track?, modifier: Modifier, corner: Dp, px: Int = 160) {
+    val bmp = rememberArt(track, px)
+    val (top, bottom) = cover(track?.album?.ifBlank { track.title } ?: "")
+    BoxWithConstraints(
+        modifier.clip(RoundedCornerShape(corner)).background(Brush.linearGradient(listOf(top, bottom))),
         contentAlignment = Alignment.Center
     ) {
-        val b = bmp
-        if (b != null) Image(b, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Text(
-            (track?.title ?: "♪").take(1), color = Accent,
-            fontSize = (size.value * 0.4f).sp, fontWeight = FontWeight.Bold
-        )
+        if (bmp != null) Image(bmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else IconGlyph(Icon.Note, Color.White.copy(alpha = 0.85f), maxWidth * 0.45f, null)
+    }
+}
+
+/** The artwork's average colour, used to tint the Now playing screen. */
+private fun tintOf(art: ImageBitmap?): Color {
+    if (art == null) return Color(0xFF3A2A10)
+    return try {
+        val soft = art.asAndroidBitmap().copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+        val one = android.graphics.Bitmap.createScaledBitmap(soft, 1, 1, true)
+        lerp(Color(one.getPixel(0, 0)), Color.Black, 0.35f)
+    } catch (e: Exception) {
+        Color(0xFF3A2A10)
     }
 }
 
@@ -237,143 +326,168 @@ internal fun MiniPlayer(state: AppState) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(12.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .shadow(8.dp, RoundedCornerShape(16.dp))
             .clip(RoundedCornerShape(16.dp))
             .background(Raised)
-            .clickable { state.go(Screen.Now) }
-            .padding(10.dp),
+            .clickable { state.tab(Screen.Now) }
+            .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        AlbumArt(state.nowTrack, 48.dp, 10.dp)
+        AlbumArt(state.nowTrack, Modifier.size(46.dp), 10.dp)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(state.nowTitle, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(state.nowArtist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (state.nowArtist.isNotBlank()) Text(state.nowArtist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        RoundButton(if (state.isPlaying) "❚❚" else "▶", 44.dp, Accent, Bg) {
-            state.togglePlay()
-        }
+        IconButton(if (state.isPlaying) Icon.Pause else Icon.Play, if (state.isPlaying) "Pause" else "Play", 44.dp, Color.Transparent, Ink) { state.togglePlay() }
+        IconButton(Icon.Next, "Next", 44.dp, Color.Transparent, Ink) { state.controller?.seekToNext() }
     }
 }
 
-// ---------------------------------------------------------------- Home
+// ---------------------------------------------------------------- Library
 @Composable
 private fun HomeScreen(state: AppState) {
-    val presetName = if (SoundSettings.surround && !SoundSettings.direct) "Surround"
-        else SoundSettings.preset?.name.takeIf { SoundSettings.eqOn && !SoundSettings.direct }
-    val composers = remember(state.tracks) { state.composerGroups() }
+    val albums = remember(state.tracks) { state.albumGroups().size }
+    val composers = remember(state.tracks) { state.composerGroups().size }
     Column(Modifier.fillMaxSize()) {
         Header("Library", null) {
-            Pill(if (SoundSettings.direct) "Direct" else presetName ?: "EQ off", false) { state.go(Screen.Eq) }
+            IconButton(Icon.Search, "Search", 44.dp, Card, Ink) { state.go(Screen.Search) }
             Spacer(Modifier.width(8.dp))
-            Pill("Modes", false) { state.go(Screen.Modes) }
-            Spacer(Modifier.width(8.dp))
-            RoundButton("⚙", 44.dp, Card, Ink) { state.go(Screen.Support) }
+            IconButton(Icon.Gear, "Settings", 44.dp, Card, Ink) { state.go(Screen.Support) }
         }
         Banners(state)
         LazyColumn(Modifier.weight(1f)) {
-            item { SectionTitle("Smart mixes") }
-            val rows = state.mixes.chunked(3)
-            itemsIndexed(rows) { r, row ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEachIndexed { i, mix ->
+            item {
+                MenuRow("All songs", "${state.tracks.size}") { state.go(Screen.Tracks("All songs", state.tracks)) }
+                MenuRow("Albums", "$albums") { state.go(Screen.Albums) }
+                MenuRow("Composers & artists", "$composers") { state.go(Screen.Composers) }
+                if (state.tagStatus.isNotBlank()) {
+                    Text(state.tagStatus, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                }
+                SectionTitle("Smart mixes")
+            }
+            itemsIndexed(state.mixes.chunked(2)) { _, row ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { mix ->
                         val songs = remember(state.tracks, mix) { Library.inMix(state.tracks, mix) }
+                        val (top, bottom) = cover(mix.name)
                         Column(
-                            Modifier.weight(1f).heightIn(min = 64.dp).clip(RoundedCornerShape(14.dp)).background(Card)
-                                .clickable { state.go(Screen.Tracks(mix.name, songs)) }.padding(10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+                            Modifier.weight(1f).height(92.dp).clip(RoundedCornerShape(18.dp))
+                                .background(Brush.linearGradient(listOf(top, bottom)))
+                                .clickable { state.go(Screen.Tracks(mix.name, songs)) }.padding(14.dp),
+                            verticalArrangement = Arrangement.Bottom
                         ) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(mixDots[(r * 3 + i) % mixDots.size]))
-                            Spacer(Modifier.height(6.dp))
-                            Text(mix.name, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                            Text("${songs.size}", color = Muted, fontSize = 11.sp)
+                            Text(mix.name, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${songs.size} songs", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
                         }
                     }
-                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
-            item {
-                Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { SectionTitle("Composers") }
-                    Text("See all", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clickable { state.go(Screen.Composers) }.padding(8.dp))
-                }
-            }
-            itemsIndexed(composers.take(8).chunked(2)) { _, pair ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pair.forEach { (name, songs) -> ComposerCard(name, songs.size, Modifier.weight(1f)) { state.go(Screen.Tracks(name, songs)) } }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-            item {
-                Pill("All songs (${state.tracks.size})", false, Modifier.fillMaxWidth().padding(16.dp)) {
-                    state.go(Screen.Tracks("All songs", state.tracks))
-                }
-            }
+            item { Spacer(Modifier.height(10.dp)) }
         }
-        MiniPlayer(state)
     }
 }
 
 @Composable
-private fun ComposerCard(name: String, count: Int, modifier: Modifier, onClick: () -> Unit) {
+private fun MenuRow(label: String, count: String, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text(count, color = Muted, fontSize = 14.sp)
+            Spacer(Modifier.width(10.dp))
+            IconGlyph(Icon.Chevron, Muted, 14.dp, null)
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+    }
+}
+
+/** Albums, or composers: a list of covers that open their songs. */
+@Composable
+private fun GroupScreen(state: AppState, title: String, tracks: List<Track>, groups: () -> List<Pair<String, List<Track>>>) {
+    val list = remember(tracks) { groups() }
+    Column(Modifier.fillMaxSize()) {
+        Header(title, { state.back() })
+        LazyColumn(Modifier.weight(1f)) {
+            items(list) { (name, songs) ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { state.go(Screen.Tracks(name, songs)) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AlbumArt(songs.first(), Modifier.size(56.dp), 10.dp)
+                    Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                        Text(name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (songs.size == 1) "1 song" else "${songs.size} songs", color = Muted, fontSize = 12.sp)
+                    }
+                    IconGlyph(Icon.Chevron, Muted, 14.dp, null)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackRow(state: AppState, t: Track, onClick: () -> Unit) {
+    val playing = state.nowTrack?.id == t.id
     Row(
-        modifier.heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).background(Card).clickable(onClick = onClick).padding(10.dp),
+        Modifier.fillMaxWidth().background(if (playing) Card else Color.Transparent).clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(44.dp).clip(CircleShape).background(Accent), contentAlignment = Alignment.Center) {
-            Text(name.split(" ").mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString(""), color = Bg, fontWeight = FontWeight.Bold)
+        AlbumArt(t, Modifier.size(48.dp), 8.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(t.title, color = if (playing) Accent else Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(listOf(t.artist, t.album).filter { it.isNotBlank() }.joinToString(" · "), color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Column(Modifier.padding(start = 10.dp)) {
-            Text(name, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("$count songs", color = Muted, fontSize = 12.sp)
-        }
-    }
-}
-
-@Composable
-private fun ComposersScreen(state: AppState) {
-    val groups = remember(state.tracks) { state.composerGroups() }
-    Column(Modifier.fillMaxSize()) {
-        Header("Composers", { state.back() })
-        LazyColumn(Modifier.weight(1f)) {
-            itemsIndexed(groups) { _, (name, songs) ->
-                ComposerCard(name, songs.size, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    state.go(Screen.Tracks(name, songs))
-                }
-            }
-        }
-        MiniPlayer(state)
+        if (t.durationMs > 0) Text(fmt(t.durationMs), color = Muted, fontSize = 12.sp)
     }
 }
 
 @Composable
 private fun TracksScreen(state: AppState, title: String, list: List<Track>) {
+    // Pick up song details read after this screen was opened.
+    val fresh = remember(list, state.tracks) {
+        val byId = state.tracks.associateBy { it.id }
+        list.map { byId[it.id] ?: it }
+    }
     Column(Modifier.fillMaxSize()) {
         Header(title, { state.back() })
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Play all", true, Modifier.weight(1f)) { state.play(list, 0) }
-            Pill("Shuffle", false, Modifier.weight(1f)) { state.play(list, (list.indices).randomOrNull() ?: 0, shuffled = true) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Pill("Play all", true, Modifier.weight(1f)) { state.play(fresh, 0) }
+            Pill("Shuffle", false, Modifier.weight(1f)) { state.play(fresh, fresh.indices.randomOrNull() ?: 0, shuffled = true) }
         }
-        if (list.isEmpty()) {
+        if (fresh.isEmpty()) {
             Message("No songs matched. Mixes match words in folder names, titles, artists and albums.")
             return@Column
         }
         LazyColumn(Modifier.weight(1f).padding(top = 8.dp)) {
-            itemsIndexed(list) { i, t ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { state.play(list, i) }.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(t.title, color = if (state.nowTrack?.id == t.id) Accent else Ink, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(listOf(t.artist, t.album).filter { it.isNotBlank() }.joinToString(" · "), color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Text(fmt(t.durationMs), color = Muted, fontSize = 12.sp)
-                }
-            }
+            itemsIndexed(fresh) { i, t -> TrackRow(state, t) { state.play(fresh, i) } }
         }
-        MiniPlayer(state)
+    }
+}
+
+@Composable
+private fun SearchScreen(state: AppState) {
+    var query by remember { mutableStateOf("") }
+    val found = remember(query, state.tracks) {
+        val words = query.lowercase().split(' ').filter { it.isNotBlank() }
+        if (words.isEmpty()) emptyList() else state.tracks.filter { t -> words.all { t.searchText.contains(it) } }.take(300)
+    }
+    Column(Modifier.fillMaxSize()) {
+        Header("Search", { state.back() })
+        OutlinedTextField(
+            value = query, onValueChange = { query = it }, singleLine = true,
+            placeholder = { Text("Song, artist or album", color = Muted) },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Ink, unfocusedTextColor = Ink, cursorColor = Accent,
+                focusedBorderColor = Accent, unfocusedBorderColor = Line
+            )
+        )
+        if (query.isNotBlank() && found.isEmpty()) Message("Nothing found.")
+        else LazyColumn(Modifier.weight(1f).padding(top = 8.dp)) {
+            itemsIndexed(found) { i, t -> TrackRow(state, t) { state.play(found, i) } }
+        }
     }
 }
 
@@ -397,48 +511,55 @@ private fun NowScreen(state: AppState) {
             delay(500)
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Header("Now playing", { state.back() })
-        Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            AlbumArt(state.nowTrack, 352.dp, 24.dp)
-            Column {
-                Text(state.nowTitle.ifBlank { "Nothing playing" }, color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(state.nowArtist, color = Muted, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                state.nowTrack?.album?.takeIf { it.isNotBlank() }?.let { Text(it, color = Muted, fontSize = 12.sp, maxLines = 1) }
+    val tint = tintOf(rememberArt(state.nowTrack, 800))
+    Column(
+        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(tint, Bg)))
+            .verticalScroll(rememberScrollState()).padding(horizontal = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            (state.nowTrack?.album ?: "Now playing").uppercase(), color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 14.dp, bottom = 12.dp)
+        )
+        AlbumArt(state.nowTrack, Modifier.size(300.dp).shadow(24.dp, RoundedCornerShape(18.dp)), 18.dp, 800)
+        Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
+            Text(state.nowTitle.ifBlank { "Nothing playing" }, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(state.nowArtist.ifBlank { state.nowTrack?.album ?: "Pick a song in the library" }, color = Color.White.copy(alpha = 0.65f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Slider(
+            value = dragging ?: if (dur > 0) pos.toFloat() / dur else 0f,
+            onValueChange = { dragging = it },
+            onValueChangeFinished = { dragging?.let { f -> c?.seekTo((f * dur).toLong()) }; dragging = null },
+            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.2f))
+        )
+        Row(Modifier.fillMaxWidth()) {
+            Text(fmt(pos), color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text(fmt(dur), color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            IconButton(Icon.Shuffle, if (state.shuffle) "Shuffle on" else "Shuffle off", 48.dp, Color.Transparent, if (state.shuffle) Accent else Muted) {
+                c?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
             }
-            Slider(
-                value = dragging ?: if (dur > 0) pos.toFloat() / dur else 0f,
-                onValueChange = { dragging = it },
-                onValueChangeFinished = { dragging?.let { f -> c?.seekTo((f * dur).toLong()) }; dragging = null },
-                colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent, inactiveTrackColor = Line)
-            )
-            Row(Modifier.fillMaxWidth()) {
-                Text(fmt(pos), color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Text(fmt(dur), color = Muted, fontSize = 12.sp)
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                RoundButton("⤨", 44.dp, if (state.shuffle) Raised else Bg, if (state.shuffle) Accent else Muted) { c?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }
-                RoundButton("⏮", 56.dp, Bg, Ink) { c?.seekToPrevious() }
-                RoundButton(if (state.isPlaying) "❚❚" else "▶", 76.dp, Accent, Bg) { state.togglePlay() }
-                RoundButton("⏭", 56.dp, Bg, Ink) { c?.seekToNext() }
-                val rep = state.repeatMode != Player.REPEAT_MODE_OFF
-                RoundButton(if (state.repeatMode == Player.REPEAT_MODE_ONE) "↻1" else "↻", 44.dp, if (rep) Raised else Bg, if (rep) Accent else Muted) {
-                    c?.let {
-                        it.repeatMode = when (it.repeatMode) {
-                            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                            else -> Player.REPEAT_MODE_OFF
-                        }
+            IconButton(Icon.Previous, "Previous", 60.dp, Color.Transparent, Ink) { c?.seekToPrevious() }
+            IconButton(if (state.isPlaying) Icon.Pause else Icon.Play, if (state.isPlaying) "Pause" else "Play", 76.dp, Color.White, Color.Black) { state.togglePlay() }
+            IconButton(Icon.Next, "Next", 60.dp, Color.Transparent, Ink) { c?.seekToNext() }
+            val rep = state.repeatMode != Player.REPEAT_MODE_OFF
+            val one = state.repeatMode == Player.REPEAT_MODE_ONE
+            IconButton(if (one) Icon.RepeatOne else Icon.Repeat, if (one) "Repeat one" else if (rep) "Repeat all" else "Repeat off", 48.dp, Color.Transparent, if (rep) Accent else Muted) {
+                c?.let {
+                    it.repeatMode = when (it.repeatMode) {
+                        Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                        Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                        else -> Player.REPEAT_MODE_OFF
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                val eqLabel = if (SoundSettings.direct) "Direct" else if (SoundSettings.surround) "Surround" else SoundSettings.preset?.name?.takeIf { SoundSettings.eqOn } ?: "Off"
-                InfoCard("EQ", eqLabel, Modifier.weight(1f)) { state.go(Screen.Eq) }
-                InfoCard("Sound modes", modesSummary(), Modifier.weight(1f)) { state.go(Screen.Modes) }
-            }
-            Text("Wheel = volume · side keys = previous / play / next", color = Muted, fontSize = 12.sp,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp), textAlign = TextAlign.Center)
+        }
+        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val eqLabel = if (SoundSettings.direct) "Direct" else if (SoundSettings.surround) "Surround" else SoundSettings.preset?.name?.takeIf { SoundSettings.eqOn } ?: "Off"
+            InfoCard("EQ", eqLabel, Modifier.weight(1f)) { state.tab(Screen.Eq) }
+            InfoCard("Sound", modesSummary(), Modifier.weight(1f)) { state.tab(Screen.Modes) }
         }
     }
 }
@@ -492,7 +613,7 @@ private fun ModesScreen(state: AppState) {
         }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        Header("Sound modes", { state.back() })
+        Header("Sound", null)
         ModeCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -580,18 +701,25 @@ internal fun ModeCard(content: @Composable () -> Unit) {
 
 @Composable
 private fun ModeSlider(title: String, hint: String, value: Int, onSet: (Int) -> Unit) {
-    var v by remember(value) { mutableFloatStateOf(value.toFloat()) }
     ModeCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text(v.toInt().toString(), color = Accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Column(Modifier.weight(1f)) {
+                Text(title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(hint, color = Muted, fontSize = 12.sp)
+            }
+            Text(value.toString(), color = Accent, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
-        Text(hint, color = Muted, fontSize = 12.sp)
-        Slider(
-            value = v, onValueChange = { v = it }, valueRange = 0f..10f, steps = 9,
-            onValueChangeFinished = { onSet(v.toInt()) },
-            colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent, inactiveTrackColor = Line)
-        )
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            RoundButton("−", 40.dp, Raised, Ink) { if (value > 0) onSet(value - 1) }
+            Row(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                for (step in 1..10) {
+                    Box(Modifier.weight(1f).height(40.dp).clickable { onSet(step) }.padding(horizontal = 2.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(if (step <= value) Accent else Line))
+                    }
+                }
+            }
+            RoundButton("+", 40.dp, Raised, Ink) { if (value < 10) onSet(value + 1) }
+        }
     }
 }
 

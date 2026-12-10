@@ -39,6 +39,8 @@ object Squig {
     data class IemChoice(val label: String, val file: String, val db: Db) {
         val sub: String get() = "${db.name} · ${db.rig}"
         val search: String by lazy { "$label ${db.name}".lowercase() }
+        /** Name reduced to letters and digits, worked out once (there are 35,000 of these). */
+        val key: String by lazy { norm(label) }
     }
 
     /** A target name with the sites that offer it, or one of the app's own targets ([asset]). */
@@ -51,13 +53,15 @@ object Squig {
 
     /** An IEM from Hari's master list, found on squig.link by words in its name. */
     data class RefIem(val group: String, val name: String, val words: List<List<String>>, val exclude: List<String>) {
-        fun matches(label: String): Boolean {
-            val n = norm(label)
+        fun matches(label: String): Boolean = matchesKey(norm(label))
+
+        fun matchesKey(n: String): Boolean {
             return words.all { alts -> alts.any { n.contains(it) } } && exclude.none { n.contains(it) }
         }
     }
 
-    private fun norm(s: String) = s.lowercase().replace(Regex("[^a-z0-9]"), "")
+    private val notKey = Regex("[^a-z0-9]")
+    private fun norm(s: String) = s.lowercase().replace(notKey, "")
 
     private var refCache: List<RefIem>? = null
 
@@ -75,7 +79,7 @@ object Squig {
 
     /** Every measurement of [r], best first: same site as [near], then same rig, then Super* Review, then shortest name. */
     fun measurementsOf(r: RefIem, index: Index?, near: Db? = null): List<IemChoice> =
-        (index?.iems ?: emptyList()).filter { r.matches(it.label) }.sortedWith(
+        (index?.iems ?: emptyList()).filter { r.matchesKey(it.key) }.sortedWith(
             compareBy<IemChoice>({
                 when {
                     near != null && it.db.base == near.base -> 0

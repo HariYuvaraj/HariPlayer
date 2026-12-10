@@ -2,8 +2,12 @@ package com.hari.dxplayer.data
 
 import android.content.ContentUris
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.MediaStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -58,6 +62,55 @@ object Library {
             defaultMixes.filter { it.name !in names } + custom
         } catch (e: Exception) {
             defaultMixes
+        }
+    }
+
+    /**
+     * Reads artist, composer, album and length from the files the system scanner missed.
+     * Results are saved, so this is slow only the first time.
+     */
+    suspend fun fillTags(ctx: Context, tracks: List<Track>, onUpdate: (List<Track>, Int, Int) -> Unit) {
+        val missing = tracks.indices.filter { tracks[it].durationMs <= 0 }
+        if (missing.isEmpty()) return
+        val out = tracks.toMutableList()
+        val file = File(ctx.filesDir, "tags.json")
+        val cache = withContext(Dispatchers.IO) {
+            runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+        }
+        var done = 0
+        for (batch in missing.chunked(40)) {
+            withContext(Dispatchers.IO) {
+                for (i in batch) {
+                    val t = out[i]
+                    val tags = cache.optJSONArray(t.path) ?: readTags(ctx, t).also { cache.put(t.path, it) }
+                    out[i] = t.copy(
+                        artist = t.artist.ifBlank { tags.optString(0) },
+                        composer = t.composer.ifBlank { tags.optString(1) },
+                        album = t.album.ifBlank { tags.optString(2) },
+                        durationMs = tags.optLong(3),
+                    )
+                }
+                runCatching { file.writeText(cache.toString()) }
+            }
+            done += batch.size
+            onUpdate(out.toList(), done, missing.size)
+        }
+    }
+
+    private fun readTags(ctx: Context, t: Track): JSONArray {
+        val r = MediaMetadataRetriever()
+        return try {
+            r.setDataSource(ctx, t.uri)
+            fun tag(key: Int) = r.extractMetadata(key)?.trim().orEmpty()
+            JSONArray()
+                .put(tag(MediaMetadataRetriever.METADATA_KEY_ARTIST))
+                .put(tag(MediaMetadataRetriever.METADATA_KEY_COMPOSER))
+                .put(tag(MediaMetadataRetriever.METADATA_KEY_ALBUM))
+                .put(tag(MediaMetadataRetriever.METADATA_KEY_DURATION).toLongOrNull() ?: 0L)
+        } catch (e: Exception) {
+            JSONArray().put("").put("").put("").put(0L)
+        } finally {
+            runCatching { r.release() }
         }
     }
 

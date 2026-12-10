@@ -31,8 +31,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +51,9 @@ import com.hari.dxplayer.data.Squig
 import com.hari.dxplayer.dsp.AutoEq
 import com.hari.dxplayer.dsp.PresetStore
 import com.hari.dxplayer.dsp.SoundSettings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.ln
 
 private val TargetColor = Color(0xFF8AB4FF)
@@ -61,11 +63,10 @@ private val ResultColor = Color(0xFF4FD1C5)
 @Composable
 fun EqScreen(state: AppState) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     @Suppress("UNUSED_VARIABLE") val tick = state.soundTick // read so the screen redraws on change
     LaunchedEffect(Unit) {
         state.restoreAutoEq(ctx)
-        state.loadSquig(ctx)
+        state.scope.launch { state.loadSquig(ctx.applicationContext) }
     }
     var importError by remember { mutableStateOf("") }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -80,7 +81,7 @@ fun EqScreen(state: AppState) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        Header("EQ", { state.back() }) {
+        Header("EQ", null) {
             Switch(
                 checked = SoundSettings.eqOn, onCheckedChange = { v -> apply { SoundSettings.eqOn = v; if (v) { SoundSettings.direct = false; SoundSettings.surround = false } } },
                 colors = SwitchDefaults.colors(checkedTrackColor = Accent)
@@ -102,7 +103,7 @@ fun EqScreen(state: AppState) {
                     if (state.autoEqBusy) "Working…" else "Make EQ", true,
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
-                    if (state.pickedIem != null && state.pickedTarget != null) scope.launch { state.makeEq(ctx) }
+                    if (state.pickedIem != null && state.pickedTarget != null) state.scope.launch { state.makeEq(ctx.applicationContext) }
                 }
                 if (state.autoEqStatus.isNotBlank()) {
                     Text(state.autoEqStatus, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
@@ -130,7 +131,6 @@ fun EqScreen(state: AppState) {
                 Spacer(Modifier.height(16.dp))
             }
         }
-        MiniPlayer(state)
     }
 }
 
@@ -245,12 +245,11 @@ private const val SHOW_MAX = 300
 @Composable
 private fun ListStatus(state: AppState) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(state.squigStatus, color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
         if (!state.squigBusy) Text(
             "Refresh", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.clickable { scope.launch { state.loadSquig(ctx, force = true) } }.padding(8.dp)
+            modifier = Modifier.clickable { state.scope.launch { state.loadSquig(ctx.applicationContext, force = true) } }.padding(8.dp)
         )
     }
 }
@@ -261,7 +260,10 @@ fun PickIemScreen(state: AppState) {
     var query by remember { mutableStateOf("") }
     val all = state.squig?.iems ?: emptyList()
     val found = remember(query, all) { all.filter { matches(it.search, query) } }
-    val mine = remember(state.squig) { Squig.myIemChoices(ctx, state.squig) }.filter { matches(it.search, query) }
+    val owned by produceState(Squig.myIems, state.squig) {
+        value = withContext(Dispatchers.Default) { Squig.myIemChoices(ctx, state.squig) }
+    }
+    val mine = owned.filter { matches(it.search, query) }
     fun choose(c: Squig.IemChoice) { state.pick(ctx, iem = c); state.back() }
 
     Column(Modifier.fillMaxSize()) {
@@ -287,8 +289,11 @@ fun PickTargetScreen(state: AppState) {
     val ctx = LocalContext.current
     var query by remember { mutableStateOf("") }
     val choices = remember { Squig.targetChoices(ctx) }
-    val counts = remember(state.squig) {
-        choices.associate { c -> c.name to (c.ref?.let { r -> Squig.measurementsOf(r, state.squig).size } ?: -1) }
+    // 100+ reference IEMs against 35,000 names: far too slow for the screen's own thread.
+    val counts by produceState(emptyMap<String, Int>(), state.squig) {
+        value = withContext(Dispatchers.Default) {
+            choices.associate { c -> c.name to (c.ref?.let { r -> Squig.measurementsOf(r, state.squig).size } ?: -1) }
+        }
     }
     val shown = choices.filter { matches(it.search, query) }
     fun choose(c: Squig.TargetChoice) { state.pick(ctx, target = c); state.back() }
@@ -304,11 +309,11 @@ fun PickTargetScreen(state: AppState) {
                     val n = counts[c.name] ?: -1
                     val sub = when {
                         c.ref == null -> c.sub
-                        state.squig == null -> "Loading the squig.link list\u2026"
+                        state.squig == null || n < 0 -> "Loading the squig.link list\u2026"
                         n == 0 -> "Not measured on squig.link"
                         else -> "Sound like this IEM \u00b7 $n measurement" + if (n == 1) "" else "s"
                     }
-                    val usable = c.ref == null || state.squig == null || n > 0
+                    val usable = c.ref == null || state.squig == null || n != 0
                     val selected = state.pickedTarget?.name == c.name && state.pickedTarget?.ref?.group == c.ref?.group
                     ChoiceRow(c.name, sub, selected, enabled = usable) { choose(c) }
                 }

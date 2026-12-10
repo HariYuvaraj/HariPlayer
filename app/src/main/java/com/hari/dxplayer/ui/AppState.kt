@@ -20,12 +20,18 @@ import com.hari.dxplayer.dsp.SoundSettings
 import java.io.File
 import com.hari.dxplayer.support.CrashReporter
 import com.hari.dxplayer.support.Updater
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 sealed interface Screen {
     data object Home : Screen
     data object Composers : Screen
+    data object Albums : Screen
+    data object Search : Screen
     data class Tracks(val title: String, val list: List<Track>) : Screen
     data object Now : Screen
     data object Eq : Screen
@@ -36,6 +42,11 @@ sealed interface Screen {
 }
 
 class AppState {
+    /** Outlives any one screen, so moving around the app doesn't cancel downloads. */
+    val scope = MainScope()
+    private var tagJob: Job? = null
+    var tagStatus by mutableStateOf("")
+
     var tracks by mutableStateOf<List<Track>>(emptyList())
     var mixes by mutableStateOf<List<Mix>>(emptyList())
     var presets by mutableStateOf<List<PeqPreset>>(emptyList())
@@ -142,6 +153,8 @@ class AppState {
         try {
             squig = Squig.build(ctx) { done, total -> squigStatus = "Reading squig.link… $done of $total sites" }
             squigStatus = "${squig!!.iems.size} IEMs and ${squig!!.targets.size} targets from squig.link"
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             squigStatus = if (squig != null) "Couldn't refresh (${e.message}). Using the saved list."
             else "Couldn't read squig.link: ${e.message ?: "no connection"}. Your own IEMs and targets still work."
@@ -215,6 +228,12 @@ class AppState {
     val screen: Screen get() = stack.last()
     val canGoBack: Boolean get() = stack.size > 1
 
+    /** Bottom tabs start again from the library. */
+    fun tab(s: Screen) {
+        while (stack.size > 1) stack.removeAt(stack.lastIndex)
+        if (s != Screen.Home) stack.add(s)
+    }
+
     fun go(s: Screen) {
         if (stack.last() != s) stack.add(s)
     }
@@ -233,12 +252,24 @@ class AppState {
         presets = result.third
         loading = false
         controller?.let { updateFrom(it) }
+        // The DX270's media scanner leaves many songs without artist or length; read them ourselves.
+        tagJob?.cancel()
+        tagJob = scope.launch {
+            Library.fillTags(ctx.applicationContext, tracks) { updated, done, total ->
+                tracks = updated
+                tagStatus = if (done < total) "Reading song details… $done of $total" else ""
+                controller?.let { updateFrom(it) }
+            }
+        }
     }
 
     fun composerGroups(): List<Pair<String, List<Track>>> =
         tracks.groupBy { Library.composerOf(it) }
             .toList()
             .sortedByDescending { it.second.size }
+
+    fun albumGroups(): List<Pair<String, List<Track>>> =
+        tracks.groupBy { it.album.ifBlank { "Unknown album" } }.toList().sortedBy { it.first.lowercase() }
 
     fun play(list: List<Track>, start: Int, shuffled: Boolean = false) {
         val c = controller ?: return
