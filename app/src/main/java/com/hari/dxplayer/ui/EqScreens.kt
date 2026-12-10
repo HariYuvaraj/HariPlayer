@@ -84,7 +84,7 @@ fun EqScreen(state: AppState) {
         Header("EQ", null) {
             Switch(
                 checked = SoundSettings.eqOn, onCheckedChange = { v -> apply { SoundSettings.eqOn = v; if (v) { SoundSettings.direct = false; SoundSettings.surround = false } } },
-                colors = SwitchDefaults.colors(checkedTrackColor = Accent)
+                colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = Bg)
             )
         }
         LazyColumn(Modifier.weight(1f)) {

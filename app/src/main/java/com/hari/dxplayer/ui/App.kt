@@ -378,7 +378,7 @@ private fun HomeScreen(state: AppState) {
                             verticalArrangement = Arrangement.Bottom
                         ) {
                             Text(mix.name, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${songs.size} songs", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
+                            Text(if (songs.size == 1) "1 song" else "${songs.size} songs", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
                         }
                     }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -507,7 +507,7 @@ private fun NowScreen(state: AppState) {
     LaunchedEffect(c) {
         while (c != null) {
             pos = c.currentPosition
-            dur = c.duration.coerceAtLeast(0L)
+            dur = c.duration.takeIf { it > 0 } ?: state.nowTrack?.durationMs ?: 0L
             delay(500)
         }
     }
@@ -620,7 +620,7 @@ private fun ModesScreen(state: AppState) {
                     Text("Direct", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Text("Bypasses EQ and every mode below", color = Muted, fontSize = 12.sp)
                 }
-                Switch(SoundSettings.direct, { v -> apply { SoundSettings.direct = v } }, colors = SwitchDefaults.colors(checkedTrackColor = Accent))
+                Switch(SoundSettings.direct, { v -> apply { SoundSettings.direct = v } }, colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = Bg))
             }
         }
         ModeCard {
@@ -632,7 +632,7 @@ private fun ModesScreen(state: AppState) {
                 Switch(
                     SoundSettings.surround, { v -> apply { SoundSettings.surround = v; if (v) SoundSettings.direct = false } },
                     enabled = SoundSettings.impulse != null,
-                    colors = SwitchDefaults.colors(checkedTrackColor = Accent)
+                    colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = Bg)
                 )
             }
             Pill(if (SoundSettings.impulse == null) "Choose surround file" else "Replace file", false, Modifier.fillMaxWidth()) {
@@ -796,7 +796,7 @@ private fun SupportScreen(state: AppState) {
                         val ok = withContext(Dispatchers.IO) { Updater.hasRoot() }
                         if (!ok) { autoRoot = false; Updater.setAutoRootInstall(ctx, false); state.updateStatus = "Root not granted – updates will ask you to confirm." }
                     }
-                }, colors = SwitchDefaults.colors(checkedTrackColor = Accent))
+                }, colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = Bg))
             }
         }
 
@@ -842,7 +842,7 @@ private fun SupportScreen(state: AppState) {
                     CrashReporter.setSafeMode(ctx, v)
                     SoundSettings.direct = v; SoundSettings.changed(); SoundSettings.save(ctx)
                     state.refreshSupport(ctx)
-                }, colors = SwitchDefaults.colors(checkedTrackColor = Accent))
+                }, colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = Bg))
             }
         }
 
