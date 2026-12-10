@@ -20,6 +20,8 @@ data class Track(
     val composer: String,
     val path: String,
     val durationMs: Long,
+    /** When the file reached the player, in seconds. */
+    val added: Long = 0,
 ) {
     /** Text used for matching smart mixes. */
     val searchText: String by lazy { "$path $title $artist $album $composer".lowercase() }
@@ -133,6 +135,7 @@ object Library {
             MediaStore.Audio.Media.COMPOSER,
             MediaStore.Audio.Media.DATA,
             MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.DATE_ADDED,
         )
         val base = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         ctx.contentResolver.query(
@@ -147,6 +150,7 @@ object Library {
             val iComposer = c.getColumnIndexOrThrow(MediaStore.Audio.Media.COMPOSER)
             val iData = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
             val iDur = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+            val iAdded = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
             while (c.moveToNext()) {
                 val id = c.getLong(iId)
                 out += Track(
@@ -158,6 +162,7 @@ object Library {
                     composer = c.getString(iComposer) ?: "",
                     path = c.getString(iData) ?: "",
                     durationMs = c.getLong(iDur),
+                    added = c.getLong(iAdded),
                 )
             }
         }

@@ -31,6 +31,7 @@ sealed interface Screen {
     data object Home : Screen
     data object Composers : Screen
     data object Albums : Screen
+    data object Playlists : Screen
     data object Search : Screen
     data class Tracks(val title: String, val list: List<Track>) : Screen
     data object Now : Screen

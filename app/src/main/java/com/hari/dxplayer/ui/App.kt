@@ -1,6 +1,13 @@
 package com.hari.dxplayer.ui
 
 import android.Manifest
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.graphics.lerp
 import android.util.LruCache
@@ -54,6 +61,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,13 +102,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // ---------------------------------------------------------------- colours
-internal val Bg = Color(0xFF0B0B0E)
-internal val Card = Color(0xFF17181D)
-internal val Raised = Color(0xFF22242B)
-internal val Line = Color(0xFF2E3038)
-internal val Ink = Color(0xFFF2F2F4)
-internal val Muted = Color(0xFFA9ACB6)
-internal val Accent = Color(0xFFF5B54A)
+/** The library looks like the iPod touch Music app (white); playing, EQ and Sound stay dark. */
+private var light by mutableStateOf(true)
+internal val Bg: Color get() = if (light) Color(0xFFFFFFFF) else Color(0xFF0B0B0E)
+internal val Card: Color get() = if (light) Color(0xFFF2F2F5) else Color(0xFF17181D)
+internal val Raised: Color get() = if (light) Color(0xFFF7F7F9) else Color(0xFF22242B)
+internal val Line: Color get() = if (light) Color(0xFFE2E2E7) else Color(0xFF2E3038)
+internal val Ink: Color get() = if (light) Color(0xFF000000) else Color(0xFFF2F2F4)
+internal val Muted: Color get() = if (light) Color(0xFF8A8A8E) else Color(0xFFA9ACB6)
+internal val Accent: Color get() = if (light) Color(0xFFFA2D48) else Color(0xFFF5B54A)
 /** Cover colours for mixes and songs without artwork. */
 private val covers = listOf(
     0xFFB8741A to 0xFF4A2A06, 0xFF147D75 to 0xFF06302D, 0xFF2F5FB3 to 0xFF0F2148, 0xFF6C4BB0 to 0xFF24183F,
@@ -135,7 +145,15 @@ fun HariApp(state: AppState) {
     }
     BackHandler(enabled = state.canGoBack) { state.back() }
 
-    MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Card)) {
+    val inLibrary = state.screen.let {
+        it == Screen.Home || it == Screen.Composers || it == Screen.Albums || it == Screen.Playlists ||
+            it == Screen.Search || it is Screen.Tracks
+    }
+    if (light != inLibrary) light = inLibrary
+
+    val scheme = if (inLibrary) lightColorScheme(primary = Accent, background = Bg, surface = Card)
+    else darkColorScheme(primary = Accent, background = Bg, surface = Card)
+    MaterialTheme(colorScheme = scheme) {
         Box(Modifier.fillMaxSize().background(Bg)) {
             when {
                 state.permissionDenied -> Message("Hari Player needs permission to read your music. Allow it in Settings › Apps › Hari Player › Permissions.")
@@ -144,8 +162,11 @@ fun HariApp(state: AppState) {
                     Box(Modifier.weight(1f)) {
                         when (val s = state.screen) {
                             Screen.Home -> HomeScreen(state)
-                            Screen.Composers -> GroupScreen(state, "Composers", state.tracks) { state.composerGroups() }
-                            Screen.Albums -> GroupScreen(state, "Albums", state.tracks) { state.albumGroups() }
+                            Screen.Composers -> GroupScreen(state, "Artists", state.tracks, round = true) {
+                                state.composerGroups().sortedBy { it.first.lowercase() }
+                            }
+                            Screen.Albums -> GroupScreen(state, "Albums", state.tracks, round = false) { state.albumGroups() }
+                            Screen.Playlists -> PlaylistsScreen(state)
                             Screen.Search -> SearchScreen(state)
                             is Screen.Tracks -> TracksScreen(state, s.title, s.list)
                             Screen.Now -> NowScreen(state)
@@ -212,8 +233,8 @@ internal fun Header(title: String, onBack: (() -> Unit)?, right: @Composable () 
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onBack != null) {
-            IconButton(Icon.Back, "Back", 44.dp, Card, Ink, onClick = onBack)
-            Spacer(Modifier.width(12.dp))
+            IconButton(Icon.Back, "Back", 44.dp, if (light) Color.Transparent else Card, if (light) Accent else Ink, onClick = onBack)
+            Spacer(Modifier.width(if (light) 4.dp else 12.dp))
         }
         Text(
             title, color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold,
@@ -344,84 +365,185 @@ internal fun MiniPlayer(state: AppState) {
     }
 }
 
-// ---------------------------------------------------------------- Library
+// ---------------------------------------------------------------- Library (iPod touch style)
+@Composable
+private fun LargeTitle(text: String) {
+    Text(text, color = Ink, fontSize = 34.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, bottom = 6.dp))
+}
+
+@Composable
+private fun Hairline(start: Dp) {
+    Box(Modifier.fillMaxWidth().padding(start = start).height(1.dp).background(Line))
+}
+
 @Composable
 private fun HomeScreen(state: AppState) {
-    val albums = remember(state.tracks) { state.albumGroups().size }
-    val composers = remember(state.tracks) { state.composerGroups().size }
-    Column(Modifier.fillMaxSize()) {
-        Header("Library", null) {
-            IconButton(Icon.Search, "Search", 44.dp, Card, Ink) { state.go(Screen.Search) }
-            Spacer(Modifier.width(8.dp))
-            IconButton(Icon.Gear, "Settings", 44.dp, Card, Ink) { state.go(Screen.Support) }
-        }
-        Banners(state)
-        LazyColumn(Modifier.weight(1f)) {
-            item {
-                MenuRow("All songs", "${state.tracks.size}") { state.go(Screen.Tracks("All songs", state.tracks)) }
-                MenuRow("Albums", "$albums") { state.go(Screen.Albums) }
-                MenuRow("Composers & artists", "$composers") { state.go(Screen.Composers) }
-                if (state.tagStatus.isNotBlank()) {
-                    Text(state.tagStatus, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-                }
-                SectionTitle("Smart mixes")
+    // Newest albums first, like "Recently Added" on the iPod.
+    val recent = remember(state.tracks) {
+        state.albumGroups().filter { it.first != "Unknown album" }
+            .sortedByDescending { group -> group.second.maxOf { it.added } }
+            .take(20)
+    }
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.End) {
+                IconButton(Icon.Search, "Search", 46.dp, Color.Transparent, Accent) { state.go(Screen.Search) }
+                IconButton(Icon.Gear, "Settings", 46.dp, Color.Transparent, Accent) { state.go(Screen.Support) }
             }
-            itemsIndexed(state.mixes.chunked(2)) { _, row ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    row.forEach { mix ->
-                        val songs = remember(state.tracks, mix) { Library.inMix(state.tracks, mix) }
-                        val (top, bottom) = cover(mix.name)
-                        Column(
-                            Modifier.weight(1f).height(92.dp).clip(RoundedCornerShape(18.dp))
-                                .background(Brush.linearGradient(listOf(top, bottom)))
-                                .clickable { state.go(Screen.Tracks(mix.name, songs)) }.padding(14.dp),
-                            verticalArrangement = Arrangement.Bottom
-                        ) {
-                            Text(mix.name, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (songs.size == 1) "1 song" else "${songs.size} songs", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
-                        }
+            LargeTitle("Library")
+            Banners(state)
+            Hairline(20.dp)
+            MenuRow(Icon.Bars, "Playlists") { state.go(Screen.Playlists) }
+            MenuRow(Icon.Note, "Artists") { state.go(Screen.Composers) }
+            MenuRow(Icon.Library, "Albums") { state.go(Screen.Albums) }
+            MenuRow(Icon.Wave, "Songs") { state.go(Screen.Tracks("Songs", state.tracks)) }
+            if (state.tagStatus.isNotBlank()) {
+                Text(state.tagStatus, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+            }
+            Heading("Smart Mixes")
+            LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(state.mixes) { mix ->
+                    val songs = remember(state.tracks, mix) { Library.inMix(state.tracks, mix) }
+                    Column(Modifier.width(112.dp).clickable { state.go(Screen.Tracks(mix.name, songs)) }) {
+                        MixCover(mix.name, Modifier.size(112.dp))
+                        Text(mix.name, color = Ink, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                        Text(songCount(songs.size), color = Muted, fontSize = 12.sp)
                     }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
-            item { Spacer(Modifier.height(10.dp)) }
+            if (recent.isNotEmpty()) Heading("Recently Added")
         }
+        itemsIndexed(recent.chunked(2)) { _, row ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                row.forEach { (name, songs) ->
+                    Column(Modifier.weight(1f).clickable { state.go(Screen.Tracks(name, songs)) }) {
+                        AlbumArt(songs.first(), Modifier.fillMaxWidth().aspectRatio(1f), 8.dp, 400)
+                        Text(name, color = Ink, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                        Text(artistOf(songs), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+        item { Spacer(Modifier.height(12.dp)) }
+    }
+}
+
+private fun songCount(n: Int) = if (n == 1) "1 song" else "$n songs"
+
+private fun artistOf(songs: List<Track>): String {
+    val names = songs.map { it.artist }.filter { it.isNotBlank() }.distinct()
+    return when (names.size) {
+        0 -> songCount(songs.size)
+        1 -> names.first()
+        else -> "Various artists"
     }
 }
 
 @Composable
-private fun MenuRow(label: String, count: String, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            Text(count, color = Muted, fontSize = 14.sp)
-            Spacer(Modifier.width(10.dp))
-            IconGlyph(Icon.Chevron, Muted, 14.dp, null)
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+private fun Heading(text: String) {
+    Column(Modifier.fillMaxWidth()) {
+        Spacer(Modifier.height(18.dp))
+        Text(text, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, bottom = 10.dp))
     }
 }
 
-/** Albums, or composers: a list of covers that open their songs. */
 @Composable
-private fun GroupScreen(state: AppState, title: String, tracks: List<Track>, groups: () -> List<Pair<String, List<Track>>>) {
+private fun MixCover(name: String, modifier: Modifier, showName: Boolean = true) {
+    val (top, bottom) = cover(name)
+    Box(modifier.clip(RoundedCornerShape(8.dp)).background(Brush.linearGradient(listOf(top, bottom))), contentAlignment = Alignment.BottomStart) {
+        if (showName) Text(name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2, modifier = Modifier.padding(8.dp))
+    }
+}
+
+@Composable
+private fun MenuRow(icon: Icon, label: String, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconGlyph(icon, Accent, 24.dp, null)
+            Text(label, color = Ink, fontSize = 20.sp, modifier = Modifier.weight(1f).padding(start = 16.dp))
+            IconGlyph(Icon.Chevron, Muted.copy(alpha = 0.6f), 14.dp, null)
+        }
+        Hairline(60.dp)
+    }
+}
+
+@Composable
+private fun PlaylistsScreen(state: AppState) {
+    Column(Modifier.fillMaxSize()) {
+        Header("Playlists", { state.back() })
+        LazyColumn(Modifier.weight(1f)) {
+            items(state.mixes) { mix ->
+                val songs = remember(state.tracks, mix) { Library.inMix(state.tracks, mix) }
+                Column(Modifier.fillMaxWidth().clickable { state.go(Screen.Tracks(mix.name, songs)) }) {
+                    Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        MixCover(mix.name, Modifier.size(64.dp), showName = false)
+                        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                            Text(mix.name, color = Ink, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(songCount(songs.size), color = Muted, fontSize = 13.sp)
+                        }
+                        IconGlyph(Icon.Chevron, Muted.copy(alpha = 0.6f), 14.dp, null)
+                    }
+                    Hairline(98.dp)
+                }
+            }
+        }
+    }
+}
+
+private fun letterOf(name: String): Char = name.firstOrNull()?.uppercaseChar()?.takeIf { it in 'A'..'Z' } ?: '#'
+
+/** The A–Z strip down the right edge: tap or drag to jump through a long list. */
+@Composable
+private fun AlphaIndex(names: List<String>, list: LazyListState, modifier: Modifier) {
+    val firsts = remember(names) {
+        val m = linkedMapOf<Char, Int>()
+        names.forEachIndexed { i, n -> m.getOrPut(letterOf(n)) { i } }
+        m.toList().sortedBy { it.first }
+    }
+    if (names.size < 30 || firsts.size < 2) return
+    val scope = rememberCoroutineScope()
+    fun jump(y: Float, height: Int) {
+        val k = (y / height * firsts.size).toInt().coerceIn(0, firsts.size - 1)
+        scope.launch { list.scrollToItem(firsts[k].second) }
+    }
+    Column(
+        modifier.fillMaxHeight().width(28.dp)
+            .pointerInput(firsts) { detectTapGestures { jump(it.y, size.height) } }
+            .pointerInput(firsts) { detectVerticalDragGestures { change, _ -> jump(change.position.y, size.height) } },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        firsts.forEach { (letter, _) ->
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Text(letter.toString(), color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/** Albums, or artists: a list of covers that open their songs. */
+@Composable
+private fun GroupScreen(state: AppState, title: String, tracks: List<Track>, round: Boolean, groups: () -> List<Pair<String, List<Track>>>) {
     val list = remember(tracks) { groups() }
+    val scroll = rememberLazyListState()
     Column(Modifier.fillMaxSize()) {
         Header(title, { state.back() })
-        LazyColumn(Modifier.weight(1f)) {
-            items(list) { (name, songs) ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { state.go(Screen.Tracks(name, songs)) }.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AlbumArt(songs.first(), Modifier.size(56.dp), 10.dp)
-                    Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                        Text(name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(if (songs.size == 1) "1 song" else "${songs.size} songs", color = Muted, fontSize = 12.sp)
+        Box(Modifier.weight(1f)) {
+            LazyColumn(Modifier.fillMaxSize().padding(end = 22.dp), state = scroll) {
+                items(list) { (name, songs) ->
+                    Column(Modifier.fillMaxWidth().clickable { state.go(Screen.Tracks(name, songs)) }) {
+                        Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AlbumArt(songs.first(), Modifier.size(60.dp), if (round) 30.dp else 6.dp)
+                            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                                Text(name, color = Ink, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(if (round) songCount(songs.size) else artistOf(songs), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        Hairline(94.dp)
                     }
-                    IconGlyph(Icon.Chevron, Muted, 14.dp, null)
                 }
             }
+            AlphaIndex(list.map { it.first }, scroll, Modifier.align(Alignment.CenterEnd))
         }
     }
 }
@@ -429,17 +551,28 @@ private fun GroupScreen(state: AppState, title: String, tracks: List<Track>, gro
 @Composable
 private fun TrackRow(state: AppState, t: Track, onClick: () -> Unit) {
     val playing = state.nowTrack?.id == t.id
-    Row(
-        Modifier.fillMaxWidth().background(if (playing) Card else Color.Transparent).clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        AlbumArt(t, Modifier.size(48.dp), 8.dp)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(t.title, color = if (playing) Accent else Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(listOf(t.artist, t.album).filter { it.isNotBlank() }.joinToString(" · "), color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Row(Modifier.padding(horizontal = 20.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            AlbumArt(t, Modifier.size(48.dp), 5.dp)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(t.title, color = if (playing) Accent else Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(listOf(t.artist, t.album).filter { it.isNotBlank() }.joinToString(" — "), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (t.durationMs > 0) Text(fmt(t.durationMs), color = Muted, fontSize = 12.sp)
         }
-        if (t.durationMs > 0) Text(fmt(t.durationMs), color = Muted, fontSize = 12.sp)
+        Hairline(80.dp)
+    }
+}
+
+/** The iPod's pair of grey buttons with coloured lettering. */
+@Composable
+private fun ActionButton(icon: Icon, label: String, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.height(48.dp).clip(RoundedCornerShape(10.dp)).background(Card).clickable(onClick = onClick),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconGlyph(icon, Accent, 18.dp, null)
+        Text(label, color = Accent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp))
     }
 }
 
@@ -450,18 +583,23 @@ private fun TracksScreen(state: AppState, title: String, list: List<Track>) {
         val byId = state.tracks.associateBy { it.id }
         list.map { byId[it.id] ?: it }
     }
+    val scroll = rememberLazyListState()
     Column(Modifier.fillMaxSize()) {
         Header(title, { state.back() })
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Pill("Play all", true, Modifier.weight(1f)) { state.play(fresh, 0) }
-            Pill("Shuffle", false, Modifier.weight(1f)) { state.play(fresh, fresh.indices.randomOrNull() ?: 0, shuffled = true) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            ActionButton(Icon.Play, "Play", Modifier.weight(1f)) { state.play(fresh, 0) }
+            ActionButton(Icon.Shuffle, "Shuffle", Modifier.weight(1f)) { state.play(fresh, fresh.indices.randomOrNull() ?: 0, shuffled = true) }
         }
         if (fresh.isEmpty()) {
             Message("No songs matched. Mixes match words in folder names, titles, artists and albums.")
             return@Column
         }
-        LazyColumn(Modifier.weight(1f).padding(top = 8.dp)) {
-            itemsIndexed(fresh) { i, t -> TrackRow(state, t) { state.play(fresh, i) } }
+        Box(Modifier.weight(1f).padding(top = 10.dp)) {
+            LazyColumn(Modifier.fillMaxSize().padding(end = if (title == "Songs") 22.dp else 0.dp), state = scroll) {
+                itemsIndexed(fresh) { i, t -> TrackRow(state, t) { state.play(fresh, i) } }
+            }
+            // The whole library is in title order, so it gets the A–Z strip.
+            if (title == "Songs") AlphaIndex(fresh.map { it.title }, scroll, Modifier.align(Alignment.CenterEnd))
         }
     }
 }
@@ -477,11 +615,14 @@ private fun SearchScreen(state: AppState) {
         Header("Search", { state.back() })
         OutlinedTextField(
             value = query, onValueChange = { query = it }, singleLine = true,
-            placeholder = { Text("Song, artist or album", color = Muted) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            placeholder = { Text("Songs, artists or albums", color = Muted) },
+            leadingIcon = { IconGlyph(Icon.Search, Muted, 18.dp, null) },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = Ink, unfocusedTextColor = Ink, cursorColor = Accent,
-                focusedBorderColor = Accent, unfocusedBorderColor = Line
+                focusedContainerColor = Card, unfocusedContainerColor = Card,
+                focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent
             )
         )
         if (query.isNotBlank() && found.isEmpty()) Message("Nothing found.")
