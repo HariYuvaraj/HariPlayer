@@ -449,10 +449,10 @@ private fun Heading(text: String) {
 }
 
 @Composable
-private fun MixCover(name: String, modifier: Modifier, showName: Boolean = true) {
+private fun MixCover(name: String, modifier: Modifier) {
     val (top, bottom) = cover(name)
-    Box(modifier.clip(RoundedCornerShape(8.dp)).background(Brush.linearGradient(listOf(top, bottom))), contentAlignment = Alignment.BottomStart) {
-        if (showName) Text(name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2, modifier = Modifier.padding(8.dp))
+    BoxWithConstraints(modifier.clip(RoundedCornerShape(8.dp)).background(Brush.linearGradient(listOf(top, bottom))), contentAlignment = Alignment.Center) {
+        IconGlyph(Icon.Note, Color.White.copy(alpha = 0.85f), maxWidth * 0.42f, null)
     }
 }
 
@@ -477,7 +477,7 @@ private fun PlaylistsScreen(state: AppState) {
                 val songs = remember(state.tracks, mix) { Library.inMix(state.tracks, mix) }
                 Column(Modifier.fillMaxWidth().clickable { state.go(Screen.Tracks(mix.name, songs)) }) {
                     Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        MixCover(mix.name, Modifier.size(64.dp), showName = false)
+                        MixCover(mix.name, Modifier.size(64.dp))
                         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                             Text(mix.name, color = Ink, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(songCount(songs.size), color = Muted, fontSize = 13.sp)
